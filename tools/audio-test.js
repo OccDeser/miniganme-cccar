@@ -140,6 +140,7 @@ function main() {
   T.tap(T.S().menu.L.resume, '继续'); T.step(2);
   T.expect(!bus().ducked && bus().musicBus.gain.value > 0.4, '继续后音乐恢复（' + bus().musicBus.gain.value.toFixed(3) + '）');
 
+  const stampsBefore = heard('stamp').length;   // 写出新技能字时的庆祝也会盖章，只数结算页的
   T.expect(T.toScene('result', 60 * 150), '到终点');
   T.expect(heard('win').length === 1, '过关');
   T.expect(!bus().musicOn, '结算时音乐停下，让过关的声音出来');
@@ -148,7 +149,7 @@ function main() {
   const stars = heard('star');
   T.expect(r.stars > 0 && stars.length === r.stars && stars.every((p, i) => p.arg === i), '星星逐个出现：' + r.stars + ' 颗，各响一声，音一个比一个高');
   T.expect(stars.length < 2 || stars[1].voices[0].at - stars[0].voices[0].at > 0.3, '星星之间有间隔');
-  T.expect(heard('stamp').length === 1, '新纪录盖章');
+  T.expect(heard('stamp').length - stampsBefore === 1, '新纪录盖章');
   T.step(60);
   T.expect(bus().musicOn && bus().style === 'menu', '结算后菜单音乐回来');
 
