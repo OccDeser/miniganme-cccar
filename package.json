@@ -9,6 +9,7 @@
     "sim": "tsx tools/sim.js",
     "ui": "tsx tools/ui-test.js",
     "ui-modes": "tsx tools/ui-test-modes.js",
+    "bundle-test": "tsx tools/bundle-test.js",
     "assets": "tsx tools/make-assets.js"
   },
   "devDependencies": {
