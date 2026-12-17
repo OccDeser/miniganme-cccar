@@ -1,12 +1,15 @@
 {
   "name": "chinese-character-car",
   "private": true,
-  "description": "字行车：微信小游戏。运行游戏不需要 npm；这里的依赖只给 tools/ 里的测试工具用",
+  "description": "字行车：微信小游戏。代码是 TypeScript（js/core）和 JS（js/game），用 esbuild 打包成根目录的 game.js；工具和测试用 tsx 跑",
   "scripts": {
-    "sim": "node tools/sim.js",
-    "ui": "node tools/ui-test.js",
-    "ui-modes": "node tools/ui-test-modes.js",
-    "assets": "node tools/make-assets.js"
+    "build": "node tools/build.js",
+    "dev": "node tools/build.js --watch",
+    "typecheck": "tsc -p .",
+    "sim": "tsx tools/sim.js",
+    "ui": "tsx tools/ui-test.js",
+    "ui-modes": "tsx tools/ui-test-modes.js",
+    "assets": "tsx tools/make-assets.js"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^0.1.0",

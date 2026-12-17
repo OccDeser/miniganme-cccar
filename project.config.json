@@ -41,9 +41,30 @@
       {
         "value": "docs",
         "type": "folder"
+      },
+      {
+        "value": "js",
+        "type": "folder"
+      },
+      {
+        "value": ".ts",
+        "type": "suffix"
+      },
+      {
+        "value": "data/glyphs.js",
+        "type": "file"
+      },
+      {
+        "value": "tsconfig.json",
+        "type": "file"
       }
     ],
     "include": []
+  },
+  "scripts": {
+    "beforeCompile": "npm run build",
+    "beforePreview": "npm run build",
+    "beforeUpload": "npm run build"
   },
   "setting": {
     "urlCheck": true,

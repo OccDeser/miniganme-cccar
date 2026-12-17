@@ -1,3 +1,6 @@
+# 打包生成的入口（npm run build），不进仓库
+game.js
+
 # 微信开发者工具的本地配置
 project.private.config.json
 miniprogram_npm/
