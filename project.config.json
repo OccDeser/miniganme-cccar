@@ -1,5 +1,5 @@
 {
-  "description": "写字造车：写一个字，变成车的轮子或车身",
+  "description": "字行车：写一个字，变成车的轮子或车身",
   "packOptions": {
     "ignore": [
       {
