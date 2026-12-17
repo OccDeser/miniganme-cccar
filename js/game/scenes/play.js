@@ -9,6 +9,8 @@ const { createPad } = require('../pad.js');
 const { createWorldView } = require('../world-view.js');
 const { runOf, again } = require('../modes.js');
 const { ENDLESS_STUCK_END } = require('../../core/endless.js');
+const { createPause } = require('../pause.js');
+const { createCarWatch } = require('../events.js');
 
 const ease = x => x * x * (3 - 2 * x);
 
@@ -22,12 +24,21 @@ module.exports = function createPlay(G) {
     if (r === 'invalid') G.toast('「' + ch + '」没法用');
   });
 
+  // 暂停菜单（js/game/pause.js）和入水、落地、扶正的音效（js/game/events.js）
+  const menu = createPause(G, {
+    session: () => session, pad,
+    retry: () => G.go('play', { level, picks }),
+    edit: () => G.go('setup', { level }),
+    quit: () => G.go('levels'),
+  });
+  const watch = createCarWatch(G);
+
   function layout() {
     const { W, H } = G, t = G.top(), btm = G.bottom();
     const worldH = Math.round(H * 0.64 + (H * 0.47 - H * 0.64) * ease(swapAnim));
     const base = {
       top: t, world: { x: 0, y: 0, w: W, h: worldH },
-      back: { x: 8, y: t + 2, w: 64, h: 34 },
+      pause: { x: 10, y: t + 3, w: 40, h: 32 },
       strip: { x: 16, y: t + 44, w: W - 32, h: 16 },
     };
     if (session && session.swap) {
@@ -80,24 +91,28 @@ module.exports = function createPlay(G) {
     pad,
     get session() { return session; },
     get mode() { return run.mode; },
+    menu,
+    get paused() { return menu.open; },
     // args：{ level: 关卡序号, picks: 开局的三个字 }；无尽、每日是 { def, mode, picks }（见 modes.js）
     enter(args) {
       run = runOf(args); level = run.level; def = run.def; picks = args.picks;
       session = createSession(run.endless ? def : level, picks);
       wv = createWorldView();
       selected = 'front'; skillPick = false; swapAnim = 0; resultDelay = 0;
-      pad.reset(); G.toasts.length = 0;
+      pad.reset(); menu.reset(); G.toasts.length = 0;
       G.toast(def.tip, 3.5);
       G.state.addChars([picks.front, picks.rear, picks.body]);
       G.audio.setMusic(true, 0.36);
     },
     update(dt) {
+      if (menu.update(dt)) return;
       const s = session;
       swapAnim = Math.max(0, Math.min(1, swapAnim + (s.swap ? dt : -dt) * 5));
       S.L = layout();
       if (s.state === 'play') {
         wv.update(s, s.swap ? dt * C.SWAP_SLOWMO : dt, S.L.world);
         s.update(dt, wv.view());
+        watch(s);
         pad.update(dt);
       }
       handleEvents();
@@ -110,15 +125,13 @@ module.exports = function createPlay(G) {
       }
       S.L = layout();
     },
-    touch(type, t) { return pad.touch(type, t, session && session.swap && session.state === 'play', [S.L.done]); },
+    // 切到后台时自动暂停
+    pause() { menu.show(); },
+    touch(type, t) { return !menu.open && pad.touch(type, t, session && session.swap && session.state === 'play', [S.L.done]); },
     tap(x, y) {
       const s = session, L = S.L;
-      if (hit(L.back, x, y)) {
-        G.sfx('tap');
-        // 无尽、每日：返回就是结束这一趟，去结算记成绩
-        if (run.endless && s.state === 'play') s.giveUp(); else if (!run.endless) G.go('setup', { level });
-        return;
-      }
+      if (menu.tap(x, y)) return;
+      if (hit(L.pause, x, y)) { if (menu.show()) G.sfx('tap'); return; }
       if (s.state !== 'play') return;
       if (s.swap) {
         if (hit(L.done, x, y)) { G.sfx('tap'); s.endSwap(); return; }
@@ -158,6 +171,7 @@ module.exports = function createPlay(G) {
       ctx.fillStyle = COLOR.paperDark; ctx.fillRect(0, S.L.world.h, W, H - S.L.world.h);
       ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, S.L.world.h, W, 2);
       if (session.swap) drawSwapPanel(); else drawItemPanel();
+      menu.draw();
     },
   };
 
@@ -165,7 +179,7 @@ module.exports = function createPlay(G) {
     const { ctx, W } = G, s = session, L = S.L;
     ctx.fillStyle = 'rgba(244,237,220,0.85)';
     ctx.fillRect(0, 0, W, L.top + 70);
-    text(ctx, '‹', L.back.x + 14, L.back.y + 16, 26, COLOR.ink);
+    btn(G, L.pause, '', { kind: 'paper', icon: 'pause', size: 16, r: 8 });
     text(ctx, levelTitle(def), W / 2, L.top + 19, 15, COLOR.ink, 'center', true);
     const carX = s.phys.x(), st = L.strip, ly = st.y + st.h + 16;
     if (run.endless) drawDistance(carX);
@@ -189,7 +203,7 @@ module.exports = function createPlay(G) {
     } else if (s.stuck() && s.state === 'play') {
       const any = ITEM_ORDER.some(it => s.canUse(it));
       const left = Math.max(0, Math.ceil(ENDLESS_STUCK_END - s.phys.car.stuckTime));
-      const msg = run.endless ? (any ? '卡住了？用个道具试试 · ' : '卡住了 · ') + left + ' 秒后结束' : any ? '卡住了？用个道具试试' : '卡住了，可以点左上角回去改字';
+      const msg = run.endless ? (any ? '卡住了？用个道具试试 · ' : '卡住了 · ') + left + ' 秒后结束' : any ? '卡住了？用个道具试试' : '卡住了，可以点左上角暂停，回去改字';
       text(ctx, msg, W / 2, L.world.h - 16, 14, COLOR.red, 'center', true);
     }
   }

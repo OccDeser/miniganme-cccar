@@ -93,7 +93,8 @@ function modesFlow(H, out) {
   T.tap(T.L().retry, '再来'); T.expect(T.toScene('play'), '再来一趟');
   T.expect(s().def === sess.def, '还是同一条路');
   T.step(60);
-  T.tap(T.L().back, '返回（结束这一趟）');
+  T.tap(T.L().pause, '暂停');
+  T.tap(T.S().menu.L.edit, '结束这一趟（暂停菜单里“改字”换成了“结束”）');
   T.expect(T.toScene('result', 120), '主动结束进入结算');
   T.step(30);
   T.expect(!T.S().newBest && G.state.best('endless') === sess.result.distance, '没破纪录，最好成绩不变');
@@ -109,7 +110,7 @@ function modesFlow(H, out) {
   T.expect(T.S().mode === 'daily' && s().def.day === today(), '比赛是今天的每日挑战');
   T.step(360); T.shot('m12-daily-play');
   const ds = s();
-  T.tap(T.L().back, '返回（结束）'); T.expect(T.toScene('result', 120), '主动结束进入结算');
+  T.tap(T.L().pause, '暂停'); T.tap(T.S().menu.L.edit, '结束'); T.expect(T.toScene('result', 120), '主动结束进入结算');
   T.step(30);
   const rec = T.store.ccc_progress_v1.best.daily;
   T.expect(rec && rec.day === today() && rec.distance === ds.result.distance, '存了今天的成绩 ' + ds.result.distance + ' 米');
