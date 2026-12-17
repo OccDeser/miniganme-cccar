@@ -8,6 +8,7 @@
     "assets": "node tools/make-assets.js"
   },
   "devDependencies": {
-    "@napi-rs/canvas": "^0.1.0"
+    "@napi-rs/canvas": "^0.1.0",
+    "subset-font": "^2.10.0"
   }
 }

@@ -29,6 +29,14 @@
       {
         "type": "folder",
         "value": "shots"
+      },
+      {
+        "value": "promo",
+        "type": "folder"
+      },
+      {
+        "value": ".cache",
+        "type": "folder"
       }
     ],
     "include": []

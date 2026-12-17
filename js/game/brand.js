@@ -3,6 +3,7 @@
 module.exports = {
   name: '字行车',                       // 暂定名，谐音“自行车”
   accent: 2,                            // 名字里第几个字（从 0 数）用朱红色
+  seal: '以字造车',                     // logo 旁边那方印章上的字（1–4 个）
   slogan: '写一个字，造一辆车',
   // 分享文案：{chars} 开局三个字，{dist} 距离，{time} 用时
   share: {

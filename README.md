@@ -32,6 +32,7 @@ node tools/build-glyphs.js 路径/graphics.txt
 ## 许可
 
 - `js/libs/planck.min.js`：MIT，见 `js/libs/LICENSE.txt`
+- `assets/fonts/`：马善政毛笔楷书、霞鹜文楷的子集，SIL Open Font License 1.1，见该目录下的许可证。界面素材的说明见 `assets/ui/README.md`，重新生成：`node tools/make-assets.js`（原始字体会下载到 `.cache/fonts/`），展示图：`node tools/ui-gallery.js`
 - `data/glyphs.js`：源自 makemeahanzi 的 graphics.txt，受 Arphic Public License 约束，见 `data/LICENSE-glyphs.txt`。上架前请补上许可证全文，并核对能否商用。
 
 方案和规划见 [方案与技术规划.md](方案与技术规划.md)。
