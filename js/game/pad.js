@@ -30,6 +30,7 @@ function createPad(G, onPick) {
       if (!enabled || pad.touchId != null || !hit(pad.rect, t.x, t.y) || hit(pad.clear, t.x, t.y)) return false;
       if (exclude && exclude.some(b => hit(b, t.x, t.y))) return false;
       pad.touchId = t.id; pad.cur = [[t.x, t.y]]; pad.timer = 0;
+      G.sfx('brush');   // 落笔，很轻
       return true;
     }
     if (t.id !== pad.touchId || !pad.cur) return false;

@@ -1,9 +1,20 @@
 // 结算：盖在比赛画面上面
 const { COLOR, text, roundRect, hit } = require('../draw.js');
-const { btn } = require('../ui.js');
+const { btn, stars } = require('../ui.js');
 
 module.exports = function createResult(G) {
-  let args = null, newBest = false;
+  let args = null, newBest = false, anim = null;
+
+  // 时间轴：星星一颗颗出现（各响一声，一声比一声高），有新纪录再盖个章；最后菜单音乐回来
+  const STAR_AT = 0.35, STAR_GAP = 0.42, STAR_POP = 0.25;
+  function timeline(dt) {
+    const a = anim, n = args.session.result.stars, end = STAR_AT + n * STAR_GAP;
+    a.t += dt;
+    for (let i = 0; i < 3; i++) a.k[i] = Math.max(0, Math.min(1, (a.t - STAR_AT - i * STAR_GAP) / STAR_POP));
+    while (a.shown < n && a.t >= STAR_AT + a.shown * STAR_GAP) G.sfx('star', a.shown++);
+    if (newBest && !a.stamped && a.t >= end + 0.1) { a.stamped = true; G.sfx('stamp'); }
+    if (!a.music && a.t >= end + 1.6) { a.music = true; G.audio.setMusic(true, 'menu'); }
+  }
   const S = {
     L: {},
     // args：{ level, picks, session }
@@ -12,8 +23,9 @@ module.exports = function createResult(G) {
       const r = a.session.result;
       newBest = r.win && G.state.recordStars(a.level, r.stars);
       G.audio.setMusic(false);
+      anim = { t: 0, k: [0, 0, 0], shown: 0, stamped: false, music: false };
     },
-    update() {},
+    update(dt) { timeline(dt); },
     draw() {
       const { ctx, W, H } = G, L = S.L, s = args.session, r = s.result, def = s.def;
       G.scenes.play.draw();
@@ -21,8 +33,8 @@ module.exports = function createResult(G) {
       const b = { x: 28, y: H * 0.2, w: W - 56, h: 340 };
       roundRect(ctx, b.x, b.y, b.w, b.h, 16); ctx.fillStyle = COLOR.panel; ctx.fill();
       text(ctx, r.win ? '到达终点' : '没能到终点', W / 2, b.y + 40, 26, r.win ? COLOR.ink : COLOR.red, 'center', true);
-      for (let k = 0; k < 3; k++) text(ctx, '★', W / 2 + (k - 1) * 46, b.y + 92, 40, k < r.stars ? COLOR.gold : 'rgba(0,0,0,0.12)');
-      if (newBest) text(ctx, '新纪录', b.x + b.w - 44, b.y + 40, 13, COLOR.red, 'center', true);
+      stars(ctx, r.stars, 3, W / 2, b.y + 92, 46, { t: anim.k });
+      if (newBest && anim.stamped) text(ctx, '新纪录', b.x + b.w - 44, b.y + 40, 13, COLOR.red, 'center', true);
       text(ctx, '用时 ' + r.time.toFixed(1) + ' 秒（两星：' + def.targetTime + ' 秒内）', W / 2, b.y + 140, 14, COLOR.ink);
       text(ctx, '接雨 ' + r.rain + ' 滴（三星：' + def.targetRain + ' 滴）', W / 2, b.y + 166, 14, COLOR.ink);
       const su = s.setup;

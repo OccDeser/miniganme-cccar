@@ -22,6 +22,7 @@ const SCENES = {
   setup: require('./scenes/setup.js'),
   play: require('./scenes/play.js'),
   result: require('./scenes/result.js'),
+  settings: require('./scenes/settings.js'),
 };
 
 const FADE = 0.16;   // 淡出、淡入各多少秒
