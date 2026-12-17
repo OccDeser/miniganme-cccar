@@ -98,7 +98,7 @@ module.exports = function createPlay(G) {
     enter(args) {
       run = runOf(args); level = run.level; def = run.def; picks = args.picks;
       session = createSession(run.endless ? def : level, picks);
-      wv = createWorldView();
+      wv = createWorldView(G);
       selected = 'front'; skillPick = false; swapAnim = 0; resultDelay = 0;
       pad.reset(); menu.reset(); G.toasts.length = 0;
       G.toast(def.tip, 3.5);
