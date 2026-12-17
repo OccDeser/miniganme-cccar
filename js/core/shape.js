@@ -1,7 +1,7 @@
 // 把一个字变成物理形状。只看字形：
 //   segs   每一笔拆成的直线段（碰撞体）
 //   cells  把字框切成小格：实心（笔画）、封闭（被笔画围住，水进不去）、凹槽（开口朝上，能盛水）
-// 浮力、接雨、重心都从这些数据算，和字的意思无关。
+// 浮力、接雨、重心都从这些数据算，和字的意思无关（水的模型在 water.js）。
 const glyphs = require('./glyphs.js');
 const C = require('./config.js');
 
@@ -75,19 +75,6 @@ function classify(segs, th, cs, x0, y0, nx, ny) {
     if (open) for (const u of comp) kind[u] = 3;
   }
   return kind;
-}
-
-function rotateSegs(segs, a) {
-  const c = Math.cos(a), s = Math.sin(a);
-  return segs.map(([x1, y1, x2, y2]) => [x1 * c - y1 * s, x1 * s + y1 * c, x2 * c - y2 * s, x2 * s + y2 * c]);
-}
-
-// 车身倾斜 a 弧度时凹槽能盛多少水（面积）
-function cavityAt(segs, th, ext, a) {
-  const r = rotateSegs(segs, a), cs = ext / 18, n = Math.ceil((ext * 2) / cs);
-  const kind = classify(r, th, cs, -ext, -ext, n, n);
-  let c = 0; for (let k = 0; k < kind.length; k++) if (kind[k] === 3) c++;
-  return c * cs * cs;
 }
 
 const cache = new Map();
@@ -170,37 +157,15 @@ function buildShape(ch, role) {
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
     cells: { x: Float32Array.from(cellsX), y: Float32Array.from(cellsY), kind: Uint8Array.from(cellsK), n: cellsK.length },
     cellArea: cs * cs,
-    grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格，给雨滴查格子用
+    grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：雨滴查格子、water.js 算各个倾角下的凹槽
     cell: cs,
-    cavity,                                   // 凹槽格序号（低到高）
-    cavityArea: cavity.length * cs * cs,
+    cavity,                                   // 车身端正时的凹槽格序号（低到高）
+    cavityArea: cavity.length * cs * cs,      // 车身端正时的凹槽面积（粗算；准确的容量用 water.capacity）
     strokeArea: area,
     centroid: { x: mx / lsum, y: my / lsum },
-    capByAngle: null,
   };
-  if (!wheel && cavity.length) {
-    // 不同倾角下的容量，用于判断洒水
-    const ext = Math.max(Math.abs(bx0), Math.abs(bx1), Math.abs(by0), Math.abs(by1)) * 1.05;
-    shape.capByAngle = C.CAP_ANGLES.map(d => cavityAt(segs, th, ext, d * Math.PI / 180));
-  }
   cache.set(key, shape);
   return shape;
 }
 
-// 按当前倾角插值容量
-function capacityAt(shape, angle) {
-  if (!shape.capByAngle) return 0;
-  let d = angle * 180 / Math.PI;
-  d = Math.atan2(Math.sin(d * Math.PI / 180), Math.cos(d * Math.PI / 180)) * 180 / Math.PI;
-  const A = C.CAP_ANGLES;
-  if (d <= A[0] || d >= A[A.length - 1]) return 0;
-  for (let i = 1; i < A.length; i++) {
-    if (d <= A[i]) {
-      const t = (d - A[i - 1]) / (A[i] - A[i - 1]);
-      return shape.capByAngle[i - 1] * (1 - t) + shape.capByAngle[i] * t;
-    }
-  }
-  return 0;
-}
-
-module.exports = { buildShape, capacityAt };
+module.exports = { buildShape };

@@ -1,6 +1,5 @@
-// 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽就算接到；车在球里时接不到。
+// 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽（按车身现在的倾角算）就算接到，槽满了接不住；车在球里时接不到。
 const C = require('./config.js');
-const { capacityAt } = require('./shape.js');
 
 // rng：返回 0–1 随机数的函数；传固定种子的，模拟结果就可以重复
 function createRain(terrain, phys, rng) {
@@ -9,16 +8,6 @@ function createRain(terrain, phys, rng) {
   const splashes = [];  // {x, y, t}
   let acc = 0, caught = 0;
   const vx = -1.2;      // 微微斜着落
-
-  function cellKind(part, wx, wy) {
-    const b = part.body, sh = part.shape, s = part.scale, g = sh.grid;
-    const p = b.getPosition(), a = b.getAngle(), c = Math.cos(a), sn = Math.sin(a);
-    const dx = wx - p.x, dy = wy - p.y;
-    const lx = (c * dx + sn * dy) / s, ly = (-sn * dx + c * dy) / s;
-    const i = Math.floor((lx - g.x0) / sh.cell), j = Math.floor((ly - g.y0) / sh.cell);
-    if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return 0;
-    return g.kind[j * g.nx + i];
-  }
 
   // view：镜头看到的世界范围 {x0, x1, top}
   function update(dt, view) {
@@ -32,8 +21,7 @@ function createRain(terrain, phys, rng) {
         drops.push({ x: x0 + rng() * (x1 - x0), y: view.top + rng() * 3 });
       }
     }
-    const car = phys.car, body = car.body;
-    const cap = capacityAt(body.shape, body.body.getAngle()) * body.scale * body.scale;
+    const car = phys.car;
     const half = C.RAIN_SPEED * dt / 2;
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
@@ -46,9 +34,9 @@ function createRain(terrain, phys, rng) {
           const c = ball.body.getPosition();
           if (Math.hypot(d.x - c.x, d.y - c.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
         }
-        const kind = ball ? 0 : cellKind(body, d.x, d.y);
-        if (kind === 3) {
-          if (car.water + C.DROP_VOLUME <= cap) { car.water += C.DROP_VOLUME; caught++; }
+        const kind = ball ? 0 : phys.catchRain(d.x, d.y, C.DROP_VOLUME);
+        if (kind === 2 || kind === 3) {
+          if (kind === 2) caught++;
           hit = true;
         } else if (kind === 1) {
           splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true;
