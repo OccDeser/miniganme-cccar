@@ -2,7 +2,8 @@
 const pl = require('../libs/planck.min.js');
 const C = require('./config.js');
 const { SKILLS } = require('./skills.js');
-const { buildShape, capacityAt } = require('./shape.js');
+const { buildShape } = require('./shape.js');
+const water = require('./water.js');
 
 const V = pl.Vec2;
 const GROW_STEPS = [0.35, 0.5, 0.65, 0.8, 1];
@@ -18,8 +19,10 @@ function createPhysics(terrain, start) {
 
   const car = {
     body: null, front: null, rear: null,   // 每个部位：{ role, shape, body, scale, grow, mul, mulTarget, joint }
-    water: 0,           // 车身凹槽里的水（面积）
+    water: 0,           // 车身凹槽里的水（面积），只读；水的状态在 hold 里
+    hold: water.createHold(),
     spilled: 0,         // 本帧洒出的水，给画面做效果
+    spillAt: null,      // 最近一次从哪儿洒的 { x, y }
     flipTime: 0,
     resets: 0,
     lastProgressX: 0, stuckTime: 0,
@@ -39,8 +42,18 @@ function createPhysics(terrain, start) {
     const p = m.points[0], pool = terrain.poolAt(p.x);
     const mud = pool && p.y < pool.bottom + 0.15;
     const steady = effectIs('steady') && (isWheelBody(contact.getFixtureA().getBody()) || isWheelBody(contact.getFixtureB().getBody()));
+    // 记下这是哪个轮子压在泥上，post-solve 里累计压力
+    contact.mudWheel = null;
+    if (mud) for (const w of [car.front, car.rear]) if (contact.getFixtureA().getBody() === w.body || contact.getFixtureB().getBody() === w.body) contact.mudWheel = w;
     if (mud) contact.setFriction(steady ? C.MUD_FRICTION * 2 : C.MUD_FRICTION);
     else if (steady) contact.setFriction(C.STEADY_FRICTION);
+  });
+
+  world.on('post-solve', (contact, impulse) => {
+    const w = contact.mudWheel;
+    if (!w) return;
+    const ns = impulse.normalImpulses;
+    for (let i = 0; i < ns.length; i++) w.mudJ = (w.mudJ || 0) + ns[i];
   });
 
   function clearFixtures(b) {
@@ -132,8 +145,9 @@ function createPhysics(terrain, start) {
     const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2;
     const pos = V(mx + Math.sin(ang) * axleY, my - Math.cos(ang) * axleY);
     const vel = ob.getLinearVelocity().clone(), av = ob.getAngularVelocity();
-    if (car.water > 0) car.spilled += car.water;
+    if (car.water > 0) { car.spilled += car.water; car.spillAt = ob.getPosition().clone(); }
     car.water = 0;
+    water.resetHold(car.hold);
     world.destroyBody(ob);
     car.body = newPart('body', shape, pos, ang, vel, av, true);
     car.front.joint = null; car.rear.joint = null;
@@ -212,7 +226,7 @@ function createPhysics(terrain, start) {
     const A = R * R * Math.acos(-d / R) + d * Math.sqrt(Math.max(0, R * R - d * d));
     const frac = A / (Math.PI * R * R), v = b.getLinearVelocity();
     const M = CAR_MASS + C.BALL_MASS;
-    const fy = C.WATER_DENSITY * 10 * A - v.y * 6 * M * frac;
+    const fy = C.BALL_BUOY * 10 * A - v.y * 6 * M * frac;
     const fx = clamp((C.BALL_SPEED * 0.8 - v.x) * 8, -C.BALL_WATER_PUSH, C.BALL_WATER_PUSH) * Math.min(1, frac * 4);
     b.applyForceToCenter(V(fx, fy), true);
   }
@@ -291,85 +305,46 @@ function createPhysics(terrain, start) {
     car.effect = null;
   }
 
-  // ---- 水 ----
+  // ---- 水（浮力、阻力、划水、凹槽里的水，模型在 water.js） ----
   const nearPool = x => terrain.pools.some(p => x > p.x0 - 3 && x < p.x1 + 3);
+  const poolNear = x => terrain.poolAt(x) || terrain.poolAt(x - 1.5) || terrain.poolAt(x + 1.5);
+  const buoyMul = () => (effectIs('float') ? C.FLOAT_BUOY : 1);
 
-  function waterOnPart(part, isBody) {
+  function waterOnPart(part) {
     if (car.ghost) return 0;   // 在球里，车是干的
-    const b = part.body, sh = part.shape, s = part.scale;
-    const cm = b.getWorldCenter(), pos = b.getPosition();
-    if (!nearPool(pos.x)) return 0;
-    const ang = b.getAngle(), c = Math.cos(ang), sn = Math.sin(ang);
-    const vl = b.getLinearVelocity(), w = b.getAngularVelocity();
-    const area = sh.cellArea * s * s;
-    const buoy = C.WATER_DENSITY * 10 * area * (effectIs('float') ? C.FLOAT_BUOY : 1);
-    const X = sh.cells.x, Y = sh.cells.y, K = sh.cells.kind;
-    // 车身凹槽里已经有水的格子不再提供浮力
-    let filled = 0;
-    if (isBody && sh.cavity.length) filled = Math.min(sh.cavity.length, Math.floor(car.water / sh.cellArea));
-    const filledSet = isBody && filled ? new Set(sh.cavity.slice(0, filled)) : null;
-    let fx = 0, fy = 0, tq = 0, submerged = 0, cavityTop = -1e9, cavitySub = 0;
-    for (let i = 0; i < sh.cells.n; i++) {
-      const lx = X[i] * s, ly = Y[i] * s;
-      const wx = pos.x + c * lx - sn * ly, wy = pos.y + sn * lx + c * ly;
-      if (K[i] === 3) cavityTop = Math.max(cavityTop, wy);
-      const pool = terrain.poolAt(wx);
-      if (!pool || wy > pool.level) continue;
-      submerged++;
-      if (K[i] === 3) cavitySub++;
-      const up = filledSet && filledSet.has(i) ? 0 : buoy;
-      const vx = vl.x - w * (wy - pos.y), vy = vl.y + w * (wx - pos.x);
-      const gx = -C.WATER_DRAG * area * vx, gy = up - C.WATER_DRAG * area * vy;
-      fx += gx; fy += gy;
-      tq += (wx - cm.x) * gy - (wy - cm.y) * gx;
-    }
-    // 凹槽整个没进水里：水灌满（不算接到的雨）
-    if (isBody && sh.cavity.length && cavitySub > 0) {
-      const pool = terrain.poolAt(pos.x);
-      if (pool && cavityTop < pool.level) car.water = Math.max(car.water, capacityAt(sh, ang) * s * s);
-    }
-    // 轮子划水：每一笔像桨叶，垂直于笔画方向受阻力
-    if (!isBody && submerged) {
-      for (const g of sh.segs) {
-        const lx = (g[0] + g[2]) / 2 * s, ly = (g[1] + g[3]) / 2 * s;
-        const wx = pos.x + c * lx - sn * ly, wy = pos.y + sn * lx + c * ly;
-        const pool = terrain.poolAt(wx);
-        if (!pool || wy > pool.level) continue;
-        const dx = (g[2] - g[0]) * s, dy = (g[3] - g[1]) * s, len = Math.hypot(dx, dy) || 1e-6;
-        const nx = -(sn * dx + c * dy) / len, ny = (c * dx - sn * dy) / len;     // 世界坐标下的法线
-        const vx = vl.x - w * (wy - pos.y), vy = vl.y + w * (wx - pos.x);
-        const vn = vx * nx + vy * ny;
-        const F = Math.max(-C.PADDLE_MAX, Math.min(C.PADDLE_MAX, -vn * Math.abs(vn) * len * C.PADDLE));
-        fx += nx * F; fy += ny * F;
-        tq += (wx - cm.x) * ny * F - (wy - cm.y) * nx * F;
-      }
-    }
-    if (fx || fy) b.applyForceToCenter(V(fx, fy), true);
-    if (tq) b.applyTorque(tq, true);
-    return submerged;
+    const cm = part.body.getWorldCenter();
+    if (!nearPool(cm.x)) return 0;
+    const pool = poolNear(cm.x);
+    if (!pool) return 0;
+    const f = water.partForces(part, pool, buoyMul());
+    if (f.fx || f.fy) part.body.applyForceToCenter(V(f.fx, f.fy), true);
+    if (f.tq) part.body.applyTorque(f.tq, true);
+    return f.n;
   }
 
-  // 沉到池底的轮子陷进淤泥：水平方向被强力拖慢。浮得起来的车就不受这个影响
-  function mudStep() {
-    if (car.ghost) return;
+  // 车身凹槽里的水：晃、洒、进水、重量、槽排开的池水
+  function holdStep(dt) {
+    const b = car.body.body, cm = b.getWorldCenter();
+    const pool = car.ghost || !nearPool(cm.x) ? null : poolNear(cm.x);
+    const f = water.holdStep(car.hold, car.body, pool, dt, buoyMul());
+    car.water = f.water;
+    if (f.spilled > 0 && !(pool && f.sy < pool.level)) { car.spilled += f.spilled; car.spillAt = V(f.sx, f.sy); }   // 水下洒的看不见
+    if (f.fx || f.fy) b.applyForceToCenter(V(f.fx, f.fy), true);
+    if (f.tq) b.applyTorque(f.tq, true);
+  }
+
+  // 沉到池底的轮子陷进淤泥：拖慢的力按压在泥上的力算（平滑一下，辐条轮一蹦一蹦的也照样陷着）。
+  // 沉底的车整个压在泥里，很慢；浮着的车轮子偶尔蹭到池底，只拖一下
+  function mudStep(dt) {
     for (const w of [car.front, car.rear]) {
-      const p = w.body.getPosition(), pool = terrain.poolAt(p.x);
-      if (!pool || p.y - C.WHEEL_RADIUS * w.mul > pool.bottom + C.MUD_DEPTH) continue;
+      const load = (w.mudJ || 0) / dt;
+      w.mudJ = 0;
+      w.mudLoad = (w.mudLoad || 0) + (load - (w.mudLoad || 0)) * Math.min(1, dt / C.MUD_SMOOTH);
+      if (car.ghost || w.mudLoad < 0.05) continue;
       const v = w.body.getLinearVelocity();
-      w.body.applyForceToCenter(V(-v.x * C.MUD_DRAG * CAR_MASS / 2, 0), true);
-      car.inMud = true;
+      w.body.applyForceToCenter(V(-v.x * C.MUD_DRAG * w.mudLoad / 10, 0), true);
+      if (w.mudLoad > 1) car.inMud = true;
     }
-  }
-
-  // 凹槽里的雨水压在车身上
-  function waterWeight() {
-    const part = car.body, sh = part.shape;
-    if (car.water <= 0 || !sh.cavity.length) return;
-    const k = Math.max(1, Math.min(sh.cavity.length, Math.floor(car.water / sh.cellArea)));
-    let x = 0, y = 0;
-    for (let i = 0; i < k; i++) { x += sh.cells.x[sh.cavity[i]]; y += sh.cells.y[sh.cavity[i]]; }
-    const p = part.body.getWorldPoint(V(x / k * part.scale, y / k * part.scale));
-    part.body.applyForce(V(0, -car.water * C.RAIN_WEIGHT * 10), p, true);
   }
 
   function step(dt) {
@@ -391,14 +366,11 @@ function createPhysics(terrain, start) {
     if (Math.abs(a) > C.TILT_ASSIST_FROM) {
       bb.applyTorque(-(a - Math.sign(a) * C.TILT_ASSIST_FROM) * C.TILT_ASSIST_GAIN - bb.getAngularVelocity() * C.TILT_ASSIST_DAMP, true);
     }
-    car.submerged = waterOnPart(car.body, true) + waterOnPart(car.front, false) + waterOnPart(car.rear, false);
+    car.submerged = waterOnPart(car.body) + waterOnPart(car.front) + waterOnPart(car.rear);
     car.inMud = false;
-    if (car.submerged) mudStep();
+    if (car.submerged) mudStep(dt);
     if (car.effect) { if (car.ball) ballStep(); else skillStep(car.effect.kind); }
-    if (!car.ghost) waterWeight();
-    // 倾斜时洒水
-    const cap = capacityAt(car.body.shape, a) * car.body.scale * car.body.scale;
-    if (car.water > cap) { car.spilled += car.water - cap; car.water = cap; }
+    holdStep(dt);
 
     world.step(dt, 8, 3);
 
@@ -416,7 +388,20 @@ function createPhysics(terrain, start) {
     world, car, setPart, step, resetCar, useEffect, endEffect,
     x: () => car.body.body.getPosition().x,
     angle: () => wrapAngle(car.body.body.getAngle()),
-    capacity: () => capacityAt(car.body.shape, car.body.body.getAngle()),
+    // 车身凹槽现在的容量（面积）
+    capacity: () => water.capacity(car.body.shape, car.body.body.getAngle()) * car.body.scale * car.body.scale,
+    // 雨滴落在 (x, y)：0 没碰到车身，1 打在笔画上，2 接住了，3 落进槽里但槽满了
+    catchRain(x, y, vol) {
+      const r = car.ghost ? 0 : water.catchRain(car.hold, car.body, x, y, vol);
+      if (r === 2) car.water += vol;
+      return r;
+    },
+    // 槽里的水，给画面画：[{ poly: [x0, y0, ...], line: [x0, y0, x1, y1] }]（世界坐标）
+    waterShapes: () => {
+      const x = car.body.body.getWorldCenter().x, pool = nearPool(x) ? poolNear(x) : null;
+      return water.holdShapes(car.hold, car.body, pool ? pool.level : null);
+    },
+    addWater: vol => water.addWater(car.hold, car.body, vol),
   };
 }
 

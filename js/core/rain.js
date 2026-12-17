@@ -1,6 +1,5 @@
-// 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽就算接到；车在球里时接不到。
+// 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽（按车身现在的倾角算）就算接到，槽满了接不住；车在球里时接不到。
 const C = require('./config.js');
-const { capacityAt } = require('./shape.js');
 
 // rng：返回 0–1 随机数的函数；传固定种子的，模拟结果就可以重复
 function createRain(terrain, phys, rng) {
@@ -9,23 +8,6 @@ function createRain(terrain, phys, rng) {
   const splashes = [];  // {x, y, t}
   let acc = 0, caught = 0;
   const vx = -1.2;      // 微微斜着落
-
-  // 车身的位置和角度在一帧里不变，每帧算一次（以前每滴雨每小步都算一遍 cos、sin）
-  const T = { px: 0, py: 0, c: 1, sn: 0, s: 1, g: null, cell: 1 };
-  function frameTransform(part) {
-    const b = part.body, p = b.getPosition(), a = b.getAngle();
-    T.px = p.x; T.py = p.y; T.c = Math.cos(a); T.sn = Math.sin(a); T.s = part.scale; T.g = part.shape.grid; T.cell = part.shape.cell;
-  }
-
-  // 世界坐标的点落在车身哪种格子里
-  function cellKind(wx, wy) {
-    const g = T.g, c = T.c, sn = T.sn, s = T.s;
-    const dx = wx - T.px, dy = wy - T.py;
-    const lx = (c * dx + sn * dy) / s, ly = (-sn * dx + c * dy) / s;
-    const i = Math.floor((lx - g.x0) / T.cell), j = Math.floor((ly - g.y0) / T.cell);
-    if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return 0;
-    return g.kind[j * g.nx + i];
-  }
 
   // view：镜头看到的世界范围 {x0, x1, top}
   function update(dt, view) {
@@ -39,11 +21,9 @@ function createRain(terrain, phys, rng) {
         drops.push({ x: x0 + rng() * (x1 - x0), y: view.top + rng() * 3 });
       }
     }
-    const car = phys.car, body = car.body;
-    const cap = capacityAt(body.shape, body.body.getAngle()) * body.scale * body.scale;
+    const car = phys.car;
     const half = C.RAIN_SPEED * dt / 2;
     const ball = car.ball, bc = ball ? ball.body.getPosition() : null;
-    if (!ball) frameTransform(body);
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
       let hit = false;
@@ -53,9 +33,9 @@ function createRain(terrain, phys, rng) {
         if (ball) {
           if (Math.hypot(d.x - bc.x, d.y - bc.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
         }
-        const kind = ball ? 0 : cellKind(d.x, d.y);
-        if (kind === 3) {
-          if (car.water + C.DROP_VOLUME <= cap) { car.water += C.DROP_VOLUME; caught++; }
+        const kind = ball ? 0 : phys.catchRain(d.x, d.y, C.DROP_VOLUME);
+        if (kind === 2 || kind === 3) {
+          if (kind === 2) caught++;
           hit = true;
         } else if (kind === 1) {
           splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true;

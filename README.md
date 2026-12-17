@@ -21,6 +21,7 @@
 node tools/sim.js                              # 5 关都用初始字跑一遍
 node tools/sim.js 1 "1:body=口,5:front=车"     # 第二关：第 1 秒车身换“口”，第 5 秒前轮换“车”
 node tools/sim.js shapes                       # 看几个字的笔画面积、封闭面积、凹槽和重心
+node tools/water-table.js                      # 水性表：字组合在标准水池里的浮沉、吃水、过池用时（改了水的参数要跑）
 ```
 
 ## 重新生成字库

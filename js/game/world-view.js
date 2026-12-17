@@ -55,8 +55,9 @@ function createWorldView(G) {
     if (!cam.ready) { cam.x = b.x; cam.y = b.y; cam.ready = true; }
     cam.x += (b.x + look - cam.x) * Math.min(1, dt * 6);
     cam.y += (b.y - cam.y) * Math.min(1, dt * 3);
+    // 洒水效果：从槽沿洒出的地方往下掉
     if (car.spilled > 0.001) {
-      const p = car.body.body.getWorldPoint({ x: 0, y: car.body.shape.bbox.y1 * 0.6 });
+      const p = car.spillAt || car.body.body.getWorldPoint({ x: 0, y: car.body.shape.bbox.y1 * 0.6 });
       const n = Math.min(12, Math.ceil(car.spilled / 0.004));
       for (let i = 0; i < n; i++) drips.push({ x: p.x + (Math.random() - 0.5), y: p.y, vx: (Math.random() - 0.5) * 3, vy: Math.random() * 2, t: 0 });
     }
@@ -374,18 +375,20 @@ function createWorldView(G) {
   }
 
   // ---------- 车、球、技能 ----------
-  function drawPart(ctx, part, color, waterCells) {
+  // held：凹槽里的水（session.phys.waterShapes() 给的世界坐标多边形），先画水，笔画盖在上面
+  function drawPart(ctx, part, color, held) {
     const b = part.body, p = b.getPosition(), sh = part.shape, s = part.scale;
-    if (waterCells) {
+    if (held && held.length) {
       ctx.save();
-      ctx.translate(sx(p.x), sy(p.y));
-      ctx.rotate(-b.getAngle());
-      ctx.scale(k * s, -k * s);
-      ctx.fillStyle = 'rgba(70,110,130,0.7)';
-      const c = sh.cell;
-      for (let i = 0; i < waterCells; i++) {
-        const j = sh.cavity[i];
-        ctx.fillRect(sh.cells.x[j] - c / 2, sh.cells.y[j] - c / 2, c + 0.01, c + 0.01);
+      for (const w of held) {
+        ctx.beginPath();
+        for (let i = 0; i < w.poly.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, sx(w.poly[i]), sy(w.poly[i + 1]));
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(70,130,190,0.78)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(sx(w.line[0]), sy(w.line[1])); ctx.lineTo(sx(w.line[2]), sy(w.line[3]));
+        ctx.strokeStyle = 'rgba(30,80,140,0.95)'; ctx.lineWidth = Math.max(1.5, 0.05 * k); ctx.stroke();
       }
       ctx.restore();
     }
@@ -526,10 +529,9 @@ function createWorldView(G) {
     drawPickups(ctx, tr, v);
 
     // 车：后轮、车身、前轮
-    const waterCells = car.body.shape.cavity.length ? Math.min(car.body.shape.cavity.length, Math.floor(car.water / car.body.shape.cellArea)) : 0;
     drawSkill(ctx, car);
     drawPart(ctx, car.rear, COLOR.red);
-    drawPart(ctx, car.body, COLOR.ink, waterCells);
+    drawPart(ctx, car.body, COLOR.ink, car.water > 0 ? session.phys.waterShapes() : null);
     drawPart(ctx, car.front, COLOR.red);
     if (car.ball) drawBall(ctx, car.ball);
 
