@@ -8,15 +8,19 @@ const C = require('../../core/config.js');
 const { COLOR, text, drawShape, roundRect, hit } = require('../draw.js');
 const { TINT, levelTitle, btn, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow } = require('../ui.js');
 const { createPad } = require('../pad.js');
+const { runOf, again } = require('../modes.js');
+const { ENDLESS_STUCK_END } = require('../../core/endless.js');
+
+const ENDLESS_PREVIEW = 160;   // 无尽和每日：进度条只画前面这么多米
 
 module.exports = function createSetup(G) {
-  let level = 0, def = null, terrain = null, picks = null, selected = 'front', candRole = null, overlay = null;
+  let run = null, level = 0, def = null, terrain = null, picks = null, selected = 'front', candRole = null, overlay = null;
 
   // 写完一个字（fresh）填进当前部位；点候选字是改刚才那个部位
   const pad = createPad(G, (ch, fresh) => {
     if (fresh) candRole = selected;
     picks[candRole] = ch;
-    G.state.setPicks(level, picks);
+    G.state.setPicks(run.key, picks);
     if (fresh) G.sfx('recog');
     const k = skillOf(ch);
     if (fresh && k) G.toast('「' + ch + '」带技能：' + SKILLS[k].name, 1.6);
@@ -45,12 +49,14 @@ module.exports = function createSetup(G) {
     pad,
     get picks() { return picks; },
     get overlay() { return overlay; },
-    // args：{ level: 关卡序号 }
+    get mode() { return run.mode; },
+    // args：闯关 { level: 关卡序号 }；无尽、每日 { def: 关卡定义, mode: 'endless' | 'daily' }（见 modes.js）
     enter(args) {
-      level = args.level;
-      def = LEVELS[level];
+      run = runOf(args);
+      level = run.level;
+      def = run.def;
       terrain = buildTerrain(def);
-      picks = G.state.picksFor(level, def);
+      picks = G.state.picksFor(run.key, def);
       selected = 'front'; candRole = null; overlay = null;
       pad.reset();
       G.toasts.length = 0;
@@ -60,27 +66,34 @@ module.exports = function createSetup(G) {
     tap(x, y) {
       const L = S.L;
       if (overlay) { overlay = null; return; }
-      if (hit(L.back, x, y)) { G.sfx('tap'); G.go('levels'); return; }
+      if (hit(L.back, x, y)) { G.sfx('tap'); if (run.endless) G.go('title'); else G.go('levels', { level }); return; }
       for (const r of ROLES) if (hit(L.tabs[r], x, y)) { G.sfx('tap'); selected = r; return; }
       if (pad.tap(x, y)) return;
       if (hit(L.skills, x, y)) { G.sfx('tap'); overlay = 'skills'; return; }
-      if (hit(L.go, x, y)) { G.sfx('tap'); G.go('play', { level, picks: Object.assign({}, picks) }); return; }
-      L.cands.forEach((b, i) => { if (hit(b, x, y) && pad.cands[i]) { G.sfx('tap'); picks[candRole] = pad.cands[i]; G.state.setPicks(level, picks); } });
+      if (hit(L.go, x, y)) { G.sfx('tap'); G.go('play', Object.assign(again(run), { picks: Object.assign({}, picks) })); return; }
+      L.cands.forEach((b, i) => { if (hit(b, x, y) && pad.cands[i]) { G.sfx('tap'); picks[candRole] = pad.cands[i]; G.state.setPicks(run.key, picks); } });
     },
     draw() {
       const { ctx, W } = G, L = S.L, t = G.top();
       if (!L.preview) S.L = layout();
       ctx.fillStyle = COLOR.paperDark; ctx.fillRect(0, 0, W, G.H);
-      text(ctx, '‹ 选关', L.back.x + 34, L.back.y + 18, 15, COLOR.inkSoft);
+      text(ctx, run.endless ? '‹ 主页' : '‹ 选关', L.back.x + 34, L.back.y + 18, 15, COLOR.inkSoft);
       text(ctx, levelTitle(def), W / 2, t + 22, 17, COLOR.ink, 'center', true);
-      drawStrip(ctx, terrain, L.strip, null);
-      // 地形和道具摘要
-      const cnt = {};
-      for (const f of terrain.features) if (TINT[f.type] && f.type !== 'down') cnt[f.label] = (cnt[f.label] || 0) + 1;
-      const terr = Object.entries(cnt).map(([k, v]) => (v > 1 ? k + '×' + v : k)).join(' · ') + (terrain.rains.length ? ' · 有雨' : '');
-      text(ctx, '路上：' + terr, W / 2, t + 78, 13, COLOR.ink);
+      drawStrip(ctx, terrain, L.strip, null, run.endless ? ENDLESS_PREVIEW : undefined);
       const it = ITEM_ORDER.filter(k => def.items && def.items[k]).map(k => ITEMS[k].name + '×' + def.items[k]).join(' ');
-      text(ctx, '带着：' + (it || '没有道具') + (terrain.pickups.length ? ' · 路上 ' + terrain.pickups.length + ' 个道具箱' : ''), W / 2, t + 98, 12, COLOR.inkSoft);
+      if (run.endless) {
+        // 无尽、每日：路很长，只说规则和最好成绩
+        const best = G.state.best(run.mode, def.day);
+        text(ctx, '路上：越往后越难 · 卡住 ' + ENDLESS_STUCK_END + ' 秒就结束', W / 2, t + 78, 13, COLOR.ink);
+        text(ctx, '带着：' + (it || '没有道具') + ' · ' + (best ? (run.mode === 'daily' ? '今天最好 ' : '最远 ') + best + ' 米' : '每三段路一个道具箱'), W / 2, t + 98, 12, COLOR.inkSoft);
+      } else {
+        // 地形和道具摘要
+        const cnt = {};
+        for (const f of terrain.features) if (TINT[f.type] && f.type !== 'down') cnt[f.label] = (cnt[f.label] || 0) + 1;
+        const terr = Object.entries(cnt).map(([k, v]) => (v > 1 ? k + '×' + v : k)).join(' · ') + (terrain.rains.length ? ' · 有雨' : '');
+        text(ctx, '路上：' + terr, W / 2, t + 78, 13, COLOR.ink);
+        text(ctx, '带着：' + (it || '没有道具') + (terrain.pickups.length ? ' · 路上 ' + terrain.pickups.length + ' 个道具箱' : ''), W / 2, t + 98, 12, COLOR.inkSoft);
+      }
       drawPreview(ctx, L.preview);
       for (const r of ROLES) drawRoleCard(ctx, L.tabs[r], r, picks[r], { on: r === selected });
       drawCands(ctx, L.cands, pad.cands, picks[candRole || selected]);

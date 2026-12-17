@@ -4,10 +4,11 @@ module.exports = {
   name: '字行车',                       // 暂定名，谐音“自行车”
   accent: 2,                            // 名字里第几个字（从 0 数）用朱红色
   slogan: '写一个字，造一辆车',
-  // 分享文案：{chars} 开局三个字，{dist} 距离，{time} 用时
+  // 分享文案：{chars} 开局三个字，{dist} 距离，{time} 用时，{level} 关卡，{date} 每日挑战的日期
   share: {
     default: '写一个字，造一辆车，看谁跑得远',
     level: '我用「{chars}」造的车过了 {level}，你能写出更快的吗？',
     endless: '我用「{chars}」造的车跑了 {dist} 米，你写什么字能超过我？',
+    daily: '{date}每日挑战：我用「{chars}」跑了 {dist} 米，同一条路，你来试试？',
   },
 };

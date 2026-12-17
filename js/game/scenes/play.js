@@ -4,14 +4,16 @@ const { createSession, ROLES, ROLE_NAME } = require('../../core/session.js');
 const { SKILLS, ITEMS, ITEM_ORDER, skillOf } = require('../../core/skills.js');
 const C = require('../../core/config.js');
 const { COLOR, text, roundRect, hit } = require('../draw.js');
-const { levelTitle, btn, drawStrip, drawCands, drawRoleCard, drawToasts, row, roleRow } = require('../ui.js');
+const { levelTitle, btn, icon, drawStrip, drawCands, drawRoleCard, drawToasts, row, roleRow } = require('../ui.js');
 const { createPad } = require('../pad.js');
 const { createWorldView } = require('../world-view.js');
+const { runOf, again } = require('../modes.js');
+const { ENDLESS_STUCK_END } = require('../../core/endless.js');
 
 const ease = x => x * x * (3 - 2 * x);
 
 module.exports = function createPlay(G) {
-  let session = null, wv = null, level = -1, def = null, picks = null;
+  let session = null, wv = null, run = null, level = -1, def = null, picks = null;
   let selected = 'front', skillPick = false, swapAnim = 0, resultDelay = 0;
 
   const pad = createPad(G, ch => {
@@ -77,10 +79,11 @@ module.exports = function createPlay(G) {
     L: {},
     pad,
     get session() { return session; },
-    // args：{ level: 关卡序号, picks: 开局的三个字 }
+    get mode() { return run.mode; },
+    // args：{ level: 关卡序号, picks: 开局的三个字 }；无尽、每日是 { def, mode, picks }（见 modes.js）
     enter(args) {
-      level = args.level; def = LEVELS[level]; picks = args.picks;
-      session = createSession(level, picks);
+      run = runOf(args); level = run.level; def = run.def; picks = args.picks;
+      session = createSession(run.endless ? def : level, picks);
       wv = createWorldView();
       selected = 'front'; skillPick = false; swapAnim = 0; resultDelay = 0;
       pad.reset(); G.toasts.length = 0;
@@ -102,7 +105,7 @@ module.exports = function createPlay(G) {
         resultDelay -= dt;
         if (resultDelay <= 0) {
           G.state.addChars(Array.from(s.used));
-          G.go('result', { level, picks, session: s }, { fade: false });
+          G.go('result', Object.assign(again(run), { picks, session: s }), { fade: false });
         }
       }
       S.L = layout();
@@ -110,7 +113,12 @@ module.exports = function createPlay(G) {
     touch(type, t) { return pad.touch(type, t, session && session.swap && session.state === 'play', [S.L.done]); },
     tap(x, y) {
       const s = session, L = S.L;
-      if (hit(L.back, x, y)) { G.sfx('tap'); G.go('setup', { level }); return; }
+      if (hit(L.back, x, y)) {
+        G.sfx('tap');
+        // 无尽、每日：返回就是结束这一趟，去结算记成绩
+        if (run.endless && s.state === 'play') s.giveUp(); else if (!run.endless) G.go('setup', { level });
+        return;
+      }
       if (s.state !== 'play') return;
       if (s.swap) {
         if (hit(L.done, x, y)) { G.sfx('tap'); s.endSwap(); return; }
@@ -159,10 +167,13 @@ module.exports = function createPlay(G) {
     ctx.fillRect(0, 0, W, L.top + 70);
     text(ctx, '‹', L.back.x + 14, L.back.y + 16, 26, COLOR.ink);
     text(ctx, levelTitle(def), W / 2, L.top + 19, 15, COLOR.ink, 'center', true);
-    drawStrip(ctx, s.terrain, L.strip, s.progress());
     const carX = s.phys.x(), st = L.strip, ly = st.y + st.h + 16;
-    text(ctx, s.time.toFixed(1) + ' 秒', 16, ly, 13, s.time > def.targetTime ? COLOR.red : COLOR.inkSoft, 'left');
-    text(ctx, '接雨 ' + s.rain.caught(), W - 16, ly, 13, '#2f5f8f', 'right', true);
+    if (run.endless) drawDistance(carX);
+    else {
+      drawStrip(ctx, s.terrain, L.strip, s.progress());
+      text(ctx, s.time.toFixed(1) + ' 秒', 16, ly, 13, s.time > def.targetTime ? COLOR.red : COLOR.inkSoft, 'left');
+      text(ctx, '接雨 ' + s.rain.caught(), W - 16, ly, 13, '#2f5f8f', 'right', true);
+    }
     const next = s.terrain.features.find(f => f.x1 > carX + 1 && f.type !== 'flat' && f.x0 - carX < 30);
     if (next) {
       const d = Math.max(0, next.x0 - carX);
@@ -177,8 +188,20 @@ module.exports = function createPlay(G) {
       text(ctx, '点下面一个带技能的字', W / 2, L.world.h - 16, 14, COLOR.red, 'center', true);
     } else if (s.stuck() && s.state === 'play') {
       const any = ITEM_ORDER.some(it => s.canUse(it));
-      text(ctx, any ? '卡住了？用个道具试试' : '卡住了，可以点左上角回去改字', W / 2, L.world.h - 16, 14, COLOR.red, 'center', true);
+      const left = Math.max(0, Math.ceil(ENDLESS_STUCK_END - s.phys.car.stuckTime));
+      const msg = run.endless ? (any ? '卡住了？用个道具试试 · ' : '卡住了 · ') + left + ' 秒后结束' : any ? '卡住了？用个道具试试' : '卡住了，可以点左上角回去改字';
+      text(ctx, msg, W / 2, L.world.h - 16, 14, COLOR.red, 'center', true);
     }
+  }
+
+  // 无尽、每日：进度条只画到车前面一段（有最好成绩就画到它后面一点，插一面旗），下面写已跑和最好
+  function drawDistance(carX) {
+    const { ctx, W } = G, st = S.L.strip, ly = st.y + st.h + 16;
+    const best = G.state.best(run.mode, def.day), maxX = Math.max(120, carX + 60, best ? best + 15 : 0);
+    drawStrip(ctx, session.terrain, st, carX / maxX, maxX);
+    if (best) icon(ctx, 'flag', st.x + st.w * best / maxX, st.y - 7, 13, { color: COLOR.red });
+    text(ctx, '已跑 ' + Math.floor(Math.max(0, carX)) + ' 米', 16, ly, 13, COLOR.ink, 'left', true);
+    text(ctx, best ? '最好 ' + best + ' 米' : '第一趟', W - 16, ly, 13, COLOR.inkSoft, 'right');
   }
 
   function drawItemPanel() {

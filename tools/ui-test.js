@@ -2,6 +2,7 @@
 //   npm install                       第一次先装依赖
 //   node tools/ui-test.js             跑默认流程，截图放 shots/，812 和 667 两种屏幕高度
 //   node tools/ui-test.js shots 667   只跑一种高度
+//   node tools/ui-test-modes.js       主菜单、章节选关、无尽之路、每日挑战、分享
 // 也可以在自己的脚本里用 harness() 写别的流程：
 //   const { harness } = require('./tools/ui-test.js');
 //   const T = harness({ H: 812, out: 'shots' });
@@ -50,6 +51,7 @@ function harness(opt) {
     onTouchEnd: f => { touchCb.end = f; }, onTouchCancel: f => { touchCb.cancel = f; },
     showShareMenu() {}, onShareAppMessage() {}, onShareTimeline() {},
     shareAppMessage: o => calls.share.push(o),
+    getFileSystemManager: () => ({ accessSync: p => fs.accessSync(path.join(root, p)) }),
     onHide: f => { touchCb.hide = f; }, onShow: f => { touchCb.show = f; },
     getStorageSync: k => (k in store ? store[k] : ''), setStorageSync: (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); },
     vibrateShort: () => { calls.vibrate++; },
@@ -126,14 +128,16 @@ function useTestLevel() {
   Object.assign(L0, JSON.parse(JSON.stringify(TEST_LEVEL)));
 }
 
-// 默认流程：标题 → 选关 → 备车（写字、技能字表）→ 出发 → 换字 → 捡球用球 → 技能 → 结算 → 改字
+// 默认流程：主菜单 → 闯关（章节选关，第一章第一关）→ 备车（写字、技能字表）→ 出发 → 换字 → 捡球用球 → 技能 → 结算 → 改字
+// 无尽之路、每日挑战、选关翻页见 tools/ui-test-modes.js
 function defaultFlow(H, out) {
   console.log('== 屏幕高度 ' + H);
   const T = harness({ H, out });
   useTestLevel();
   T.expect(T.toScene('title', 2000), '加载完进入标题');
-  T.shot('01-title');
-  T.tap(T.L().start, '开始'); T.expect(T.toScene('levels'), '进入选关');
+  T.step(40); T.shot('01-title');
+  T.tap(T.L().start, '闯关'); T.expect(T.toScene('levels'), '进入选关');
+  T.expect(T.S().page === 0 && !!T.L().lv0, '翻到第一章，有第一关');
   T.shot('02-levels');
   T.tap(T.L().lv0, '第一关'); T.expect(T.toScene('setup'), '进入备车');
   T.shot('03-setup');

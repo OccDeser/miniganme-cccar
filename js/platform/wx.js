@@ -18,10 +18,11 @@ function createPlatform() {
   wx.onTouchEnd(e => listeners.forEach(f => f('end', conv(e))));
   wx.onTouchCancel(e => listeners.forEach(f => f('end', conv(e))));
 
-  let shareTitle = require('../game/brand.js').share.default;
+  let shareTitle = require('../game/brand.js').share.default, shareImage = null;
+  const shareMsg = () => (shareImage ? { title: shareTitle, imageUrl: shareImage } : { title: shareTitle });
   if (wx.showShareMenu) wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage', 'shareTimeline'] });
-  if (wx.onShareAppMessage) wx.onShareAppMessage(() => ({ title: shareTitle }));
-  if (wx.onShareTimeline) wx.onShareTimeline(() => ({ title: shareTitle }));
+  if (wx.onShareAppMessage) wx.onShareAppMessage(shareMsg);
+  if (wx.onShareTimeline) wx.onShareTimeline(shareMsg);
 
   // 声音：WebAudio（基础库 2.19 起）。没有就静音
   let audio = null;
@@ -69,10 +70,15 @@ function createPlatform() {
       c.height = Math.max(1, Math.ceil(h));
       return c;
     },
-    // 设置右上角菜单里“转发”的标题；now 为 true 时直接拉起转发
-    share(title, now) {
+    // 设置右上角菜单里“转发”的标题和图（包内路径，不给就用截屏）；now 为 true 时直接拉起转发
+    share(title, now, imageUrl) {
       shareTitle = title || shareTitle;
-      if (now && wx.shareAppMessage) wx.shareAppMessage({ title: shareTitle });
+      shareImage = imageUrl || null;
+      if (now && wx.shareAppMessage) wx.shareAppMessage(shareMsg());
+    },
+    // 包里有没有这个文件（如 'assets/ui/share.jpg'）
+    exists(p) {
+      try { wx.getFileSystemManager().accessSync(p); return true; } catch (e) { return false; }
     },
     raf: f => requestAnimationFrame(f),
     now: () => Date.now(),
