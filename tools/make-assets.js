@@ -1,6 +1,7 @@
 // 生成素材：node tools/make-assets.js [类 ...]，不写类就全部生成。
 // 每类素材的画法在 tools/assets/<类>.js，见 tools/assets/lib.js 的说明。
-// 包体预算：assets/ 全部加起来不超过 1.5 MB（微信小游戏主包 4 MB，字库已占 1 MB）。
+// 包体预算：assets/ 里除了 world/ 加起来不超过 1.5 MB（微信小游戏主包 4 MB，字库已占 1 MB）；
+// 比赛世界的美术 assets/world/ 单算，不超过 1400 KB（四个主题的天空、设施、地面、机关贴图，见 tools/assets/world.js）。
 const fs = require('fs');
 const path = require('path');
 const { category, ROOT } = require('./assets/lib.js');
@@ -15,9 +16,12 @@ const want = process.argv.slice(2).length ? process.argv.slice(2) : all;
     await require('./assets/' + cat + '.js')(A);
     A.done();
   }
-  let total = 0;
-  const walk = d => fs.readdirSync(d).forEach(f => { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p); else total += fs.statSync(p).size; });
-  walk(path.join(ROOT, 'assets'));
-  console.log('assets/ 合计 ' + (total / 1024).toFixed(0) + ' KB（预算 1536 KB）');
-  if (total > 1536 * 1024) { console.error('超出包体预算'); process.exitCode = 1; }
+  const size = (d, skip) => fs.readdirSync(d).reduce((n, f) => { const p = path.join(d, f); return n + (p === skip ? 0 : fs.statSync(p).isDirectory() ? size(p, skip) : fs.statSync(p).size); }, 0);
+  const world = path.join(ROOT, 'assets', 'world');
+  const check = (name, bytes, kb) => {
+    console.log(name + ' 合计 ' + (bytes / 1024).toFixed(0) + ' KB（预算 ' + kb + ' KB）');
+    if (bytes > kb * 1024) { console.error(name + ' 超出包体预算'); process.exitCode = 1; }
+  };
+  check('assets/（不含 world/）', size(path.join(ROOT, 'assets'), world), 1536);
+  check('assets/world/', fs.existsSync(world) ? size(world) : 0, 1400);
 })();
