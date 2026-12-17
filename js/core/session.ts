@@ -6,14 +6,7 @@ import LEVELS = require('./levels');
 import { skillOf } from './skills';
 import { buildTerrain } from './terrain';
 import { createPhysics } from './physics';
-import type { b2Body, b2World } from '@box2d/core';
-import type { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
-import type { PropsHost } from './types';
-
-// #19 的机关：js/core/props.ts 合并进来以后，删掉这个空实现，换成 import { createProps } from './props'
-function createProps(_world: b2World, _ps: b2ParticleSystem, _defs: unknown[], _ground: b2Body): PropsHost | null {
-  return null;
-}
+import { createProps } from './props';
 import { ENDLESS_STUCK_END } from './endless';
 import type { EffectKind, Level, PartSpec, Rain, Role, Session, SessionEvent, Setup } from './types';
 
@@ -135,6 +128,8 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
       s.time += C.PHYSICS_DT;
       phys.step(C.PHYSICS_DT);
     }
+    // 机关的事（闸门开了、桥断了、水箱满了……）转给画面层
+    for (const pe of phys.propEvents()) s.events.push({ type: 'prop', prop: pe });
     const e = effect();
     if (lastEffect && !e) s.events.push({ type: 'effect-end', kind: lastEffect });
     lastEffect = e ? e.kind : null;

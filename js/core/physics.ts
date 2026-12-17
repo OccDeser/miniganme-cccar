@@ -21,6 +21,11 @@ import { SKILLS } from './skills';
 import { partShape } from './shape';
 import type { PropsHost, Car, EffectKind, Part, PartSpec, Role, Seg, Setup, Shape, ShapeRole, SkillKind, Terrain, View } from './types';
 
+// 刚体 userData 的标记：car = 车上的零件（装置的脚等），机关的 propTag 在 props.ts 里声明
+declare module '@box2d/core' {
+  interface b2BodyUserDataMap { car: boolean }
+}
+
 const G = 10;
 const CAR_GROUP = -1;                       // 车上的零件（含装置）互不碰撞
 const GROW_STEPS = [0.35, 0.5, 0.65, 0.8, 1];

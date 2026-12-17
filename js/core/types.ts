@@ -3,6 +3,7 @@
 import type { b2Body, b2WheelJoint } from '@box2d/core';
 import type { BodyView } from './body-view';
 import type { createPhysics } from './physics';
+import type { PropDef, PropEvent, PropView } from './props';
 
 // ---------------------------------------------------------------- 几何
 
@@ -132,7 +133,7 @@ export interface Level {
   timeLimit: number;          // 超时失败
   segments: LevelSegment[];
   endless?: boolean;          // 无尽模式、每日挑战
-  props?: unknown[];          // 关卡机关（#19 的 PropDef，js/core/props.ts 合并进来后换成那个类型）
+  props?: PropDef[];          // 关卡机关（js/core/props.ts）
   // 摊平成列表时加上
   chapter?: number;           // 章节序号
   index?: number;             // 在章节里的序号
@@ -177,7 +178,8 @@ export type SessionEvent =
   | { type: 'effect-end'; kind: EffectKind }
   | { type: 'pickup'; item: ItemKind }
   | { type: 'win' }
-  | { type: 'lose' };
+  | { type: 'lose' }
+  | { type: 'prop'; prop: PropEvent };   // 关卡机关的事：gateOpen、bridgeBroke、tankFull ……
 
 export interface Result {
   win: boolean; time: number; rain: number; mass?: number; stars: number;
@@ -229,4 +231,4 @@ export interface Session {
 
 /** 关卡机关（#19 的 js/core/props.ts 里 createProps 返回的东西）。物理层只用这几样：每步 step(dt)（和 world.Step 同一个 dt，
  *  断关节要用 1/dt）、画面要的 views()、事件队列 events、拆掉 destroy() */
-export interface PropsHost { step(dt: number): void; views(): unknown[]; events: unknown[]; destroy(): void }
+export interface PropsHost { step(dt: number): void; views(): PropView[]; events: PropEvent[]; destroy(): void }

@@ -166,9 +166,10 @@ function main() {
   T.tap(T.L().items.skill, '技能'); T.step(5);
   T.expect(heard('jump').length > 0, '弹跳');
   T.expect(watchFor('thud', 300), '重落地（' + (heard('thud')[0] ? '轻重 ' + heard('thud')[0].arg.toFixed(2) : '') + '）');
-  const v0 = T.calls.vibrate;
+  // 跳完可能真的翻过一次车（粒子和碰撞有随机性），只看扶正这一下多出来的一声
+  const v0 = T.calls.vibrate, f0 = heard('flip').length;
   s().phys.resetCar(); T.step(2);
-  T.expect(heard('flip').length === 1 && T.calls.vibrate > v0, '翻车扶正：响一声、震一下');
+  T.expect(heard('flip').length === f0 + 1 && T.calls.vibrate > v0, '翻车扶正：响一声、震一下');
 
   console.log('== 入水');
   // 第二关换成固定的水关，不受关卡调整影响

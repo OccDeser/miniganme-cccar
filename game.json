@@ -1,6 +1,7 @@
 {
   "deviceOrientation": "portrait",
   "showStatusBar": false,
+  "iOSHighPerformance": true,
   "networkTimeout": {
     "request": 10000,
     "connectSocket": 10000,

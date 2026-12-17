@@ -1,1 +1,1 @@
-{ "deviceOrientation": "portrait", "showStatusBar": false }
+{ "deviceOrientation": "portrait", "showStatusBar": false, "iOSHighPerformance": true }
