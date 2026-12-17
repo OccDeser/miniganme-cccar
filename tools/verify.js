@@ -130,7 +130,7 @@ const SOL = {
 // 扫矩阵用的常用车（#7）
 const CARS = ['circle/box', 'small/bar', 'circle/bar', 'big/box', 'gear/box', 'star/slab', 'paddle/box', 'paddle/hull', 'hook/box', 'circle/cup', 'circle/bucket', 'big/boat'];
 const SEEDS = [1, 2, 3], SHIFT = 2;
-const ENDLESS_SEEDS = [1, 2, 3, 4, 5], ENDLESS_TO = 400;
+const ENDLESS_SEEDS = [1, 2, 3, 4, 5], ENDLESS_TO = 400, ENDLESS_MAX = 2500;
 
 // ---------------------------------------------------------------- 子进程：跑一局，打印一行 JSON
 function runJob(j) {
@@ -138,6 +138,7 @@ function runJob(j) {
   // 无尽模式：按种子生成，开到 until 米就停（看前面这一段过不过得去）
   const level = j.endless ? require('../js/core/endless.js').makeEndless(j.endless) : j.level;
   const each = j.until ? s => { if (s.phys.x() >= j.until && s.state === 'play') s.giveUp(); } : undefined;
+  // 无尽：卡住 ENDLESS_STUCK_END 秒结束（和游戏一样）
   const o = run(level, j.car, j.script || '', { seed: j.seed, shift: j.shift || 0, stuck: j.stuck, each });
   const r = o.r, s = o.s;
   return {
@@ -211,7 +212,7 @@ async function main() {
   }
   if (!noMatrix && !ids.length) for (const lv of LEVELS) for (const car of CARS) jobs.push({ kind: 'mx', id: lv.id, level: lv.id, car, script: '', seed: 1, stuck: 25 });
   // 无尽模式：几个种子，默认的车不用道具开前 ENDLESS_TO 米
-  if (!onlyMatrix && !ids.length) for (const seed of ENDLESS_SEEDS) for (const car of ['circle/box', 'big/box']) jobs.push({ kind: 'endless', id: 'endless', endless: seed, car, seed: 1, until: ENDLESS_TO });
+  if (!onlyMatrix && !ids.length) for (const seed of ENDLESS_SEEDS) for (const car of ['circle/box', 'big/box']) jobs.push({ kind: 'endless', id: 'endless', endless: seed, car, seed: 1, until: ENDLESS_MAX, stuck: require('../js/core/endless.js').ENDLESS_STUCK_END });
   const t0 = Date.now();
   const res = await pool(jobs, N, (d, n) => { if (process.stdout.isTTY) process.stdout.write('\r' + d + '/' + n); });
   if (process.stdout.isTTY) process.stdout.write('\r');
@@ -268,11 +269,11 @@ async function main() {
 
   // ---- 无尽模式
   if (!onlyMatrix && !ids.length) {
-    console.log('\n无尽模式（种子 ' + ENDLESS_SEEDS.join(',') + '，不用道具开前 ' + ENDLESS_TO + ' 米）');
+    console.log('\n无尽模式（种子 ' + ENDLESS_SEEDS.join(',') + '，不用道具，卡住 10 秒结束；要开得过 ' + ENDLESS_TO + ' 米，也要在 ' + ENDLESS_MAX + ' 米以前停下来）');
     for (const car of ['circle/box', 'big/box']) {
       const rs = jobs.map((j, i) => [j, res[i]]).filter(([j]) => j.kind === 'endless' && j.car === car).map(([j, r]) => [j.endless, r]);
-      const ok = rs.every(([, r]) => r.x >= ENDLESS_TO);
-      console.log('  ' + flag(car !== 'circle/box' || ok, pad(car, 14) + rs.map(([sd, r]) => '种子' + sd + ' ' + (r.x >= ENDLESS_TO ? '到 ' + ENDLESS_TO + ' 米' : '停在 ' + r.x + ' 米') + '（' + r.time.toFixed(0) + 's ' + r.ms.toFixed(2) + 'ms P' + r.maxP + '）').join('  ')));
+      const ok = rs.every(([, r]) => r.x >= ENDLESS_TO && r.x < ENDLESS_MAX);
+      console.log('  ' + flag(ok, pad(car, 14) + rs.map(([sd, r]) => '种子' + sd + ' 停在 ' + r.x + ' 米（' + r.time.toFixed(0) + 's ' + r.ms.toFixed(2) + 'ms P' + r.maxP + '）').join('  ')));
     }
   }
 

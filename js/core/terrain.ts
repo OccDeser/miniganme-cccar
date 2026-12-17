@@ -37,7 +37,8 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
         break;
       }
       case 'steps': {
-        for (let i = 0; i < s.n; i++) { add(x + 0.05, y + s.h); add(x + s.w, y); }
+        // 每级正好宽 w（台阶面从这级的起点量）：关卡、无尽模式按 n × w 算机关的位置
+        for (let i = 0; i < s.n; i++) { const sx = x; add(sx + 0.05, y + s.h); add(sx + s.w, y); }
         break;
       }
       case 'pit': {
