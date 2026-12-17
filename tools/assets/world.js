@@ -901,6 +901,7 @@ function cloudTex(w, h, seed) {
     const side = sstep(0, 0.28, u) * sstep(0, 0.28, 1 - u);
     let a = sstep(upper - 0.18, upper + 0.12, v) * (1 - sstep(bottom - 0.25, bottom + 0.04, v)) * side;
     a *= 0.55 + 0.45 * clamp01(n1(u, y / w) * 0.8 + 0.5);
+    a *= sstep(0, 0.4, v);   // 上沿一定淡出，贴着界面条也看不出边
     B.A[y * w + x] = clamp01(a) * 0.9;
     B.T[y * w + x] = clamp01(0.5 + 0.3 * (1 - v) + 0.15 * tone(u, y / w));
   }
@@ -1292,7 +1293,7 @@ const LAYOUT = {
     near: { scale: 1, parallaxX: 0.42, parallaxY: 0.35, bottom: 52 },
   },
   layerRule: '层的底边屏幕 y = horizon + bottom + 镜头世界 y × k0 × parallaxY；横向偏移 = -镜头世界 x × k0 × parallaxX（对贴图宽取模，横向平铺）。每层下面接着铺满“雾”：纸色 fog、不透明度 = 该层 fogAlpha，一直铺到画面底，这样层的下边看不出接缝。',
-  order: ['sky 天空渐变', 'sun 太阳', 'birds 飞鸟', 'far + 雾', 'mist1', 'mid + 雾', 'mist2', 'near + 雾', 'rain clouds 雨区乌云', 'rain curtain 雨幕', 'ground 地面（底色 → ground 纹理 → wash 条带 → edge 墨线 → 苔点）', 'deco 背后的装饰', 'stele/gate 起点终点', 'pickups 道具匣', 'fx back 尘土', 'car 车', 'water 水（盖在车上）', 'fx front 水花墨点', 'rain 雨丝', 'foreground grass 前景草', 'paper 宣纸纹理（全画面，很淡）'],
+  order: ['sky 天空渐变', 'sun 太阳', 'birds 飞鸟', 'far + 雾', 'mist1', 'mid + 雾', 'mist2', 'near + 雾', 'rain clouds 雨区乌云', 'rain curtain 雨幕', 'ground 地面（底色 → ground 纹理 → wash 条带 → 坑里的土壁 → edge 墨线 → 苔点）', 'deco 背后的装饰', 'stele/gate 起点终点', 'pickups 道具匣', 'fx back 尘土', 'car 车', 'water 水（盖在车上）', 'fx front 水花墨点', 'rain 雨丝', 'foreground grass 前景草', 'paper 宣纸纹理（全画面，很淡）'],
 };
 const FOG_ALPHA = { far: FOG.far, mid: FOG.mid, near: FOG.near };
 const THEMES = {
@@ -1354,14 +1355,14 @@ function writeManifest(A) {
     }
   });
   add('mist', { kind: 'layer', theme: '*', use: '雾带（纸色云絮，随时间飘）', tileX: true, scale: 1, layers: { mist1: LAYOUT.layers.mist1, mist2: LAYOUT.layers.mist2 } });
-  add('cloud', { kind: 'sprite', theme: '*', use: '乌云（一朵，四周淡出，不平铺）：雨区上空从 x0 - 3 到 x1 + 3 每 6 米一朵（世界 x，视差 1），上下错开 0–20 像素，顶边在画面高 20% 处，左右镜像交替；第四章整段天上都有（不透明度 0.5），其它章只在雨区（0.85）', scale: 1, anchor: { to: 'sky', edge: 'top', offset: '画面高 × 0.2' } });
+  add('cloud', { kind: 'sprite', theme: '*', use: '乌云（一朵，四周淡出，不平铺），不能进比赛界面顶上的标题和进度条那一条：雨区上空从 x0 - 3 到 x1 + 3 每 6 米一朵（世界 x，视差 1），上下错开 0–20 像素，顶边在画面高 20% 处，左右镜像交替；第四章整段天上都有（不透明度 0.5），其它章只在雨区（0.85）', scale: 1, anchor: { to: 'sky', edge: 'top', offset: '画面高 × 0.2' } });
   add('sun', { kind: 'sprite', theme: '*', use: '太阳（朱红圆）。位置见 themes.*.sun：x 为画面宽的比例，y 为相对地平线的屏幕像素，r 为半径', scale: 'r / 30' });
   add('bird', { kind: 'sprite', theme: '*', use: '飞鸟，两帧（左右各 40×24），0.25 秒换一帧；画在天上，视差 0.05，慢慢横飞', frames: 2, scale: 0.5 });
   add('ground', { kind: 'pattern', theme: '*', use: '地面纹理：四方无缝，叠在每章的地面底色上（themes.*.ground.fill），不透明度 ground.tex；跟着世界移动', tileX: true, tileY: true, scale: 1 });
   add('wash', { kind: 'strip', theme: '*', use: '地面边缘下的淡墨晕：沿地形顶边贴成条带，上边贴着地面线，往下 1.2 米渐淡；可以按 ground.wash 着色', tileX: true, meters: [256 / 37.5, 1.2] });
   add('edge', { kind: 'strip', theme: '*', use: '地面顶上的毛笔墨线：沿地形折线贴成条带（中线就是地面线），粗细起伏、带飞白', tileX: true, meters: [256 / 37.5, 0.26] });
   add('water', { kind: 'strip', theme: '*', use: '水面：横向无缝，顶边对齐水面 level，往下 64 像素；再往下用 themes.*.water 的渐变填满到池底。贴图本身横向慢慢流动（每秒 6 像素）', tileX: true, scale: 1 });
-  add('mud', { kind: 'strip', theme: '*', use: '池底淤泥：贴在池底平的一段（terrain.pools 的 bottom），底边对齐池底', tileX: true, meters: [256 / 37.5, 32 / 37.5] });
+  add('mud', { kind: 'strip', theme: '*', use: '池底淤泥：铺满整个池子宽，底边对齐池底（terrain.pools 的 bottom），裁在水体多边形里，两头顺着岸坡收掉，不透明度 0.75', tileX: true, meters: [256 / 37.5, 32 / 37.5] });
   add('paper', { kind: 'pattern', theme: '*', use: '宣纸纹理：整个比赛画面最后叠一层（屏幕空间，不跟世界动），不透明度 1（纹理本身很淡）', tileX: true, tileY: true, scale: 1 });
   for (const n in DECO_INFO) add(n, { kind: 'deco', theme: Object.keys(THEMES).filter(t => THEMES[t].deco.some(d => d[0] === n)), use: DECO_INFO[n], ppm: PPM, pivot: [0.5, 1], meters: SIZES[n] && [+(SIZES[n][0] / PPM).toFixed(2), +(SIZES[n][1] / PPM).toFixed(2)] });
   add('stele', { kind: 'marker', use: '起点石碑（刻“起”）', ppm: PPM, pivot: [0.5, 1] });

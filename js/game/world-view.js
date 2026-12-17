@@ -162,12 +162,17 @@ function createWorldView(G) {
       if (z.x1 < v.x0 - 8 || z.x0 > v.x1 + 8) continue;
       if (!im) { ctx.fillStyle = 'rgba(60,70,90,0.10)'; ctx.fillRect(sx(z.x0), rect.y, (z.x1 - z.x0) * k, rect.h); continue; }
       ctx.globalAlpha = z.all ? 0.5 : 0.85;
-      const top = rect.y + rect.h * 0.2;
+      // 比赛界面顶上的标题、进度条、计时一直画到 G.top() + 70：云的顶边放在那下面，贴图上沿本来就是淡出的
+      const hud = G && G.top ? G.top() + 70 : rect.y;
+      const top = Math.max(rect.y + rect.h * 0.2, hud);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(rect.x, hud, rect.w, rect.y + rect.h - hud); ctx.clip();
       for (let i = Math.ceil((Math.max(z.x0 - 3, v.x0 - 8)) / 6); i * 6 <= Math.min(z.x1 + 3, v.x1 + 8); i++) {
         const x = sx(i * 6) + Math.sin(t * 0.3 + i) * 8, y = top + hash(i, 3, 7) * 20;
         if (i % 2) ctx.drawImage(im, x - im.width / 2, y);
         else { ctx.save(); ctx.translate(x, 0); ctx.scale(-1, 1); ctx.drawImage(im, -im.width / 2, y); ctx.restore(); }
       }
+      ctx.restore();
       ctx.globalAlpha = 1;
     }
   }
@@ -201,6 +206,7 @@ function createWorldView(G) {
     for (const w of [2.6, 2.1, 1.7, 1.35, 1.05, 0.8, 0.55, 0.35]) { ctx.lineWidth = w * k; ctx.strokeStyle = wash + '0.028)'; ctx.stroke(); }
     if (pat) { ctx.lineWidth = 0.7 * k; ctx.globalAlpha = 0.5; ctx.strokeStyle = pat; ctx.stroke(); ctx.globalAlpha = 1; }
     ctx.restore();
+    for (const f of tr.features) if (f.type === 'pit' && f.x1 > v.x0 - 1 && f.x0 < v.x1 + 1) drawPitWall(ctx, th, tr, f, ox, oy, pat, wash);
     // 毛笔墨线：沿地面线每 0.4 米取一点，宽度按世界 x 起伏（上侧 40%，下侧 60%）
     const L = [], R = [];
     const wAt = x => (0.075 + 0.04 * Math.sin(x * 1.7) + 0.025 * Math.sin(x * 4.3 + 1)) * k;
@@ -237,6 +243,50 @@ function createWorldView(G) {
       }
     }
     ctx.fill();
+  }
+
+  // 坑的里面：看进坑里，看到的是坑后面的土壁。和周围地面同色同纹理，往下越来越暗，沿坑壁和坑底有淡墨，
+  // 坑口远处的边沿一道淡线
+  function drawPitWall(ctx, th, tr, f, ox, oy, pat, wash) {
+    const pts = tr.points.filter(p => p[0] >= f.x0 - 1e-6 && p[0] <= f.x1 + 1e-6);
+    if (pts.length < 3) return;
+    const a = pts[0], b = pts[pts.length - 1];
+    let low = a[1];
+    for (const p of pts) low = Math.min(low, p[1]);
+    const path = () => {
+      ctx.beginPath();
+      pts.forEach((p, i) => (i ? ctx.lineTo(sx(p[0]) - ox, sy(p[1]) - oy) : ctx.moveTo(sx(p[0]) - ox, sy(p[1]) - oy)));
+      ctx.closePath();
+    };
+    ctx.save();
+    ctx.translate(ox, oy);
+    path();
+    ctx.fillStyle = th.ground.fill; ctx.fill();
+    if (pat) { ctx.globalAlpha = th.ground.tex; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
+    ctx.clip();
+    // 往下渐深的影子：渐变建在坑自己的坐标里（米，y 向上，原点在坑口左边），只建一次
+    const key = 'pit:' + (th.key || '') + ':' + f.x0;
+    if (!cache[key]) {
+      const g = ctx.createLinearGradient(0, 0, 0, low - a[1]);
+      g.addColorStop(0, wash + '0.10)'); g.addColorStop(0.7, wash + '0.22)'); g.addColorStop(1, wash + '0.34)');
+      cache[key] = g;
+    }
+    ctx.save();
+    ctx.translate(sx(a[0]) - ox, sy(a[1]) - oy);
+    ctx.scale(k, -k);
+    ctx.fillStyle = cache[key];
+    ctx.fillRect(0, low - a[1] - 0.1, b[0] - a[0], a[1] - low + 0.2);
+    ctx.restore();
+    // 沿坑壁、坑底的淡墨（从里面看是土壁的阴影）
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(sx(p[0]) - ox, sy(p[1]) - oy) : ctx.moveTo(sx(p[0]) - ox, sy(p[1]) - oy)));
+    ctx.lineJoin = 'round';
+    for (const w of [1.2, 0.8, 0.5, 0.28]) { ctx.lineWidth = w * k; ctx.strokeStyle = wash + '0.05)'; ctx.stroke(); }
+    // 坑口远处的边沿
+    ctx.beginPath();
+    ctx.moveTo(sx(a[0]) - ox, sy(a[1]) - oy + 0.12 * k); ctx.lineTo(sx(b[0]) - ox, sy(b[1]) - oy + 0.12 * k);
+    ctx.lineWidth = Math.max(1, 0.04 * k); ctx.strokeStyle = wash + '0.35)'; ctx.stroke();
+    ctx.restore();
   }
 
   // ---------- 装饰 ----------
@@ -403,15 +453,15 @@ function createWorldView(G) {
         g.addColorStop(0, wt.top); g.addColorStop(1, wt.bottom);
         cache[key] = g;
       }
-      // 池底淤泥
+      // 池底淤泥：铺满整个池子宽，裁在水体（池底和两岸）里，两头顺着岸坡收掉
       if (mud) {
+        ctx.save();
+        ctx.beginPath(); p.poly.forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)))); ctx.closePath(); ctx.clip();
         ctx.globalAlpha = 0.75;
-        const b0 = p.poly[1][0], b1 = p.poly[2][0], mh = 0.85 * k, tw = 256 / k;
-        for (let x = b0; x < b1; x += tw) {
-          const w = Math.min(tw, b1 - x);
-          ctx.drawImage(mud, 0, 0, w * k, 32, sx(x), sy(p.bottom) - mh, w * k, mh);
-        }
-        ctx.globalAlpha = 1;
+        const mh = 0.85 * k, X0 = sx(p.x0), X1 = sx(p.x1), Y = sy(p.bottom) - mh;
+        const ph = ((sx(0) % 256) + 256) % 256;
+        for (let x = X0 - ((X0 - ph) % 256 + 256) % 256; x < X1; x += 256) ctx.drawImage(mud, x, Y, 256, mh);
+        ctx.restore();
       }
       // 水体：在池子自己的坐标里画（米，y 向上），渐变只建一次
       ctx.save();
