@@ -36,7 +36,7 @@ const THEMES = {
     name: '黎明 · 基础测试区', chapters: [0], seed: 11,
     apron: ['#323c4d', '#161b24'],
     ground: { shade: [[0, 'rgba(150,172,210,0.08)'], [0.3, 'rgba(18,26,44,0.22)'], [1, 'rgba(6,9,18,0.72)']], rim: 'rgba(226,234,248,0.92)', top: 'rgba(196,206,224,0.30)', mark: 'rgba(238,240,236,0.5)', back: 'rgba(8,12,22,0.5)' },
-    water: { top: 'rgba(92,156,176,0.30)', bottom: 'rgba(10,36,50,0.84)', line: 'rgba(226,242,248,0.95)', glint: 'rgba(255,214,170,0.55)' },
+    water: { top: 'rgba(96,170,194,0.6)', bottom: 'rgba(12,46,66,0.9)', line: 'rgba(230,246,252,0.95)', glint: 'rgba(255,214,170,0.6)', foam: 'rgba(214,236,244,0.62)' },
     fence: 0.92, rain: 'rgba(214,228,244,0.5)', splash: 'rgba(230,240,250,0.8)', dim: 'rgba(255,255,255,0.92)',
     near: [['tower', 1], ['flood', 2], ['sock', 1], ['boxes', 1.4], ['hut', 1], ['cabin', 1], ['', 1.6]],
     deco: [['cone', 3], ['barricade', 1.5], ['tires', 1.5], ['drums', 1], ['sign', 1]], density: 0.32,
@@ -47,7 +47,7 @@ const THEMES = {
     name: '阴天 · 涉水测试池', chapters: [1], seed: 23,
     apron: ['#454b53', '#1f2328'],
     ground: { shade: [[0, 'rgba(200,206,212,0.06)'], [0.3, 'rgba(30,34,40,0.2)'], [1, 'rgba(10,12,16,0.66)']], rim: 'rgba(232,236,240,0.85)', top: 'rgba(210,214,220,0.26)', mark: 'rgba(240,240,236,0.45)', back: 'rgba(12,14,18,0.45)' },
-    water: { top: 'rgba(110,150,150,0.32)', bottom: 'rgba(16,40,44,0.84)', line: 'rgba(236,244,244,0.92)', glint: 'rgba(240,246,248,0.45)' },
+    water: { top: 'rgba(104,160,160,0.6)', bottom: 'rgba(16,46,50,0.9)', line: 'rgba(238,246,246,0.94)', glint: 'rgba(240,246,248,0.55)', foam: 'rgba(222,234,234,0.62)' },
     fence: 0.86, rain: 'rgba(220,228,236,0.5)', splash: 'rgba(236,242,246,0.8)', dim: 'rgba(255,255,255,0.92)',
     near: [['tower', 0.8], ['flood', 1.5], ['sock', 1], ['boxes', 1.5], ['hut', 1.2], ['cabin', 1.2], ['', 1.6]],
     deco: [['wade', 2], ['barrier', 2.5], ['cone', 2], ['drums', 1]], density: 0.3,
@@ -58,7 +58,7 @@ const THEMES = {
     name: '黄昏 · 障碍测试区', chapters: [2], seed: 37,
     apron: ['#3a3036', '#181316'],
     ground: { shade: [[0, 'rgba(255,170,110,0.10)'], [0.3, 'rgba(40,22,26,0.24)'], [1, 'rgba(12,7,10,0.74)']], rim: 'rgba(255,222,182,0.92)', top: 'rgba(240,190,150,0.26)', mark: 'rgba(250,236,220,0.5)', back: 'rgba(14,8,12,0.52)' },
-    water: { top: 'rgba(120,130,150,0.32)', bottom: 'rgba(22,24,40,0.84)', line: 'rgba(255,232,206,0.95)', glint: 'rgba(255,184,120,0.7)' },
+    water: { top: 'rgba(108,150,166,0.6)', bottom: 'rgba(26,32,50,0.9)', line: 'rgba(255,232,206,0.95)', glint: 'rgba(255,184,120,0.75)', foam: 'rgba(240,226,212,0.62)' },
     fence: 0.94, rain: 'rgba(250,226,200,0.5)', splash: 'rgba(255,236,214,0.8)', dim: 'rgba(255,255,255,0.92)',
     near: [['tower', 1], ['flood', 2], ['sock', 1.2], ['boxes', 1.5], ['hut', 1], ['cabin', 0.8], ['', 1.4]],
     deco: [['barricade', 2.5], ['tires', 2], ['cone', 2], ['sign', 1.5], ['drums', 1]], density: 0.36,
@@ -69,7 +69,7 @@ const THEMES = {
     name: '夜间 · 全天候测试场', chapters: [3], seed: 41,
     apron: ['#121a28', '#05070c'],
     ground: { shade: [[0, 'rgba(24,36,64,0.34)'], [0.3, 'rgba(6,10,22,0.52)'], [1, 'rgba(2,3,8,0.86)']], rim: 'rgba(206,226,255,0.95)', top: 'rgba(150,180,220,0.24)', mark: 'rgba(220,232,250,0.5)', back: 'rgba(2,4,10,0.6)' },
-    water: { top: 'rgba(70,120,160,0.34)', bottom: 'rgba(4,14,26,0.88)', line: 'rgba(214,234,255,0.95)', glint: 'rgba(214,234,255,0.6)' },
+    water: { top: 'rgba(68,132,176,0.6)', bottom: 'rgba(6,18,34,0.92)', line: 'rgba(214,234,255,0.95)', glint: 'rgba(214,234,255,0.65)', foam: 'rgba(200,224,250,0.58)' },
     fence: 0.8, rain: 'rgba(200,222,255,0.55)', splash: 'rgba(220,236,255,0.85)', dim: 'rgba(255,255,255,0.95)',
     near: [['tower', 1], ['flood', 2.6], ['sock', 0.8], ['boxes', 1.2], ['hut', 1], ['cabin', 1], ['', 1.2]],
     deco: [['cone', 2], ['barricade', 1.5], ['barrier', 1.5], ['wade', 1], ['tires', 1], ['drums', 1], ['sign', 1]], density: 0.34,
@@ -419,8 +419,47 @@ function writeManifest(A) {
   fs.writeFileSync(path.join(A.dir, 'world.json'), JSON.stringify(out, null, 1) + '\n');
 }
 
+// ---------------- 只重画几样（原图不全时） ----------------
+// node tools/make-assets.js world:c3-sky       只重画 c3 的天空（要 .cache/world-src/c3-sky.png），别的图照旧登记进清单
+// node tools/make-assets.js world:manifest     一张图都不画，只按这里的 THEMES 重写 world.json（改了水色、地面明暗这些运行时颜色）
+// 天空换了，地平线的雾色（themes.*.haze）跟着变：远景物体当初是往旧雾色靠的（中景 0.42～0.62、近景 0.1），
+// 这里按同样的比例把它们从旧雾色挪到新雾色（haze 是线性混合，差多少补多少，不用原图）
+async function patch(A, only) {
+  const t0 = Date.now();
+  const old = JSON.parse(fs.readFileSync(path.join(A.dir, 'world.json'), 'utf8'));
+  // 先按原来的顺序全登记一遍（清单的顺序不变），重画的再覆盖
+  for (const n in old.textures) { TEX[n] = old.textures[n]; A.keep(n, path.basename(TEX[n].file)); }
+  const info = n => { const t = Object.assign({}, TEX[n]); delete t.file; delete t.size; delete t.bytes; return t; };
+  const redone = new Set();
+  for (const key of THEME_KEYS) {
+    if (!only.includes(key + '-sky')) { THEMES[key].skyTop = old.themes[key].skyTop; THEMES[key].haze = old.themes[key].haze; continue; }
+    const was = rgb(old.themes[key].haze);
+    await buildSky(A, key);
+    redone.add(key + '-sky');
+    const d = rgb(THEMES[key].haze).map((v, i) => v - was[i]);
+    const rehaze = async (name, amt) => {
+      const im = await I.load(path.join(A.dir, name + '.png'));
+      for (let y = 0; y < im.h; y++) {
+        const a = typeof amt === 'function' ? amt(y / im.h) : amt;
+        for (let x = 0; x < im.w; x++) { const i = (y * im.w + x) * 4; for (let c = 0; c < 3; c++) im.d[i + c] += d[c] * a; }
+      }
+      save(A, name, im, { info: info(name) });
+      redone.add(name);
+    };
+    await rehaze(key + '-mid', v => 0.42 + 0.2 * v);
+    for (const n of Object.keys(NEAR_H)) await rehaze(key + '-' + n, 0.1);
+  }
+  const unknown = only.filter(n => n !== 'manifest' && !redone.has(n));
+  if (unknown.length) throw new Error('只能单独重画天空（cN-sky）或 manifest：' + unknown.join(' '));
+  writeManifest(A);
+  const total = Object.values(TEX).reduce((s, t) => s + t.bytes, 0);
+  console.log('world 重画 ' + (redone.size ? [...redone].join(' ') : '（只写清单）') + '，贴图共 ' + (total / 1024).toFixed(0) + ' KB（预算 ' + BUDGET_KB + ' KB），用了 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒');
+  if (total > BUDGET_KB * 1024) { console.error('assets/world 超出预算 ' + BUDGET_KB + ' KB'); process.exitCode = 1; }
+}
+
 // ---------------- 入口 ----------------
 async function build(A) {
+  if (A.only) return patch(A, A.only);
   const t0 = Date.now();
   // 旧图清掉（文件名变了的话，目录里不留没人用的图）
   for (const f of fs.readdirSync(A.dir)) if (/\.(png|jpg)$/.test(f)) fs.unlinkSync(path.join(A.dir, f));

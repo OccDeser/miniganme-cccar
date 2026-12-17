@@ -11,9 +11,12 @@ const all = fs.readdirSync(path.join(__dirname, 'assets')).filter(f => f.endsWit
 const want = process.argv.slice(2).length ? process.argv.slice(2) : all;
 
 (async () => {
-  for (const cat of want) {
+  for (const arg of want) {
+    // 「类:名字,名字」只重画这一类里的几样（目前只有 world 支持：world:c3-sky、world:manifest，见 tools/assets/world.js）
+    const [cat, list] = arg.split(':');
     if (!all.includes(cat)) { console.error('没有这类素材：' + cat); process.exitCode = 1; continue; }
     const A = category(cat);
+    if (list) A.only = list.split(',').filter(Boolean);
     await require('./assets/' + cat + '.js')(A);
     A.done();
   }

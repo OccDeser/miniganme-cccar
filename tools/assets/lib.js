@@ -24,6 +24,11 @@ function category(cat) {
       images[name] = 'assets/' + cat + '/' + name + '.' + ext;
       sizes[name] = buf.length;
     },
+    // 登记一张已经在 assets/<类>/ 下、这次不重画的图（只重画几张时，清单里照样有它）
+    keep(name, file) {
+      images[name] = 'assets/' + cat + '/' + file;
+      sizes[name] = fs.statSync(path.join(dir, file)).size;
+    },
     // 登记已经放在 assets/<类>/ 下的字体文件
     font(face, file) {
       fonts[face] = 'assets/' + cat + '/' + file;
