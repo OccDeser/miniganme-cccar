@@ -1,46 +1,52 @@
-// 结算：盖在比赛画面上面。
-// 闯关：星数、用时、接雨、道具；无尽和每日：距离、最好成绩、是否新纪录。都显示开局的三个字，能“炫耀一下”（转发）。
-const { COLOR, text, font, hit } = require('../draw.js');
-const { btn, panel, heading, seal, stars, overlay, drawRoleCard, row, drawToasts } = require('../ui.js');
+// 结算：盖在比赛画面上面的“测试报告”（docs/art/ref-result.jpg）。
+// 闯关：通过 / 未通过的章、星数、三颗星各要什么、用时（新纪录）、接雨、车；无尽和每日：距离、最好成绩、新纪录的章。
+// 下面一个安全黄主按钮 + 一排玻璃按钮；都能分享（转发）。
+const { COLOR, text, hit } = require('../draw.js');
+const { btn, panel, heading, mono, measure, rule, vrule, stamp, stars, starReqs, tag, overlay, drawPart, row, drawToasts, levelTitle } = require('../ui.js');
 const { ROLES } = require('../../core/session.js');
 const { runOf, again, dateLabel, shareTitle, MODE_NAME } = require('../modes.js');
 
 const SHARE_IMG = 'assets/ui/share.jpg';   // 分享图（tools/make-assets.js 生成），没有就用截屏
 
 module.exports = function createResult(G) {
-  let args = null, run = null, newBest = false, prevBest = 0, shareImg, anim = null;
+  let args = null, run = null, newBest = false, prevBest = 0, timeRecord = false, shareImg, anim = null;
   const imageUrl = () => {
     if (shareImg === undefined) shareImg = G.P.exists && G.P.exists(SHARE_IMG) ? SHARE_IMG : null;
     return shareImg || undefined;
   };
   const title = () => shareTitle(run, args.session.result, args.session.setup);
+  const win = () => !!args.session.result.win;
+  const hasNext = () => !run.endless && win() && G.state.hasNext(args.level);
 
+  // 按钮：主按钮 + 一排三个；闯关通过且有下一关时，“选关”放在左上角
   function layout() {
     const { W } = G, top = G.top(), btm = G.bottom();
-    const h = run.endless ? 416 : 410, w = Math.min(W - 40, 360);
-    const b = { x: (W - w) / 2, y: Math.max(top + 44, Math.round((top + btm) / 2 - h / 2)), w, h };
-    const r1 = row(3, b.x + 18, b.y + h - 120, w - 36, 44, 10);
-    const r2 = b.y + h - 64;
-    const L = { box: b, cards: row(3, b.x + 18, b.y + (run.endless ? 220 : 214), w - 36, 58, 8), retry: r1[0], edit: r1[1], menu: r1[2] };
-    if (run.endless) L.share = { x: b.x + 18, y: r2, w: w - 36, h: 46 };
+    const w = Math.min(W - 32, 380), x = Math.round((W - w) / 2);
+    const ph = run.endless ? 334 : 330;
+    const box = { x, y: Math.round(Math.max(top + 50, Math.min(top + 70, btm - 128 - ph - 40))), w, h: ph };
+    const main = { x, y: btm - 12 - 46 - 10 - 56, w, h: 56 };
+    const r3 = row(3, x, btm - 12 - 46, w, 46, 8);
+    const L = { box, main };
+    if (run.endless) Object.assign(L, { share: main, retry: r3[0], edit: r3[1], menu: r3[2] });
+    else if (!win()) Object.assign(L, { retry: main, edit: r3[0], share: r3[1], menu: r3[2] });
     else {
-      const bw = (w - 36 - 10) / 2;
-      L.next = { x: b.x + 18, y: r2, w: bw, h: 46 };
-      L.share = { x: b.x + 28 + bw, y: r2, w: bw, h: 46 };
+      Object.assign(L, { retry: r3[0], edit: r3[1], share: r3[2] });
+      if (hasNext()) { L.next = main; L.menu = { x: 4, y: top + 4, w: 80, h: 40 }; } else L.menu = main;
     }
     return L;
   }
 
-
-  // 时间轴：星星一颗颗出现（各响一声，一声比一声高），有新纪录再盖个章；最后菜单音乐回来
+  // 时间轴：星星一颗颗出现（各响一声，一声比一声高），然后盖章；最后菜单音乐回来
   const STAR_AT = 0.35, STAR_GAP = 0.42, STAR_POP = 0.25;
+  const stampAt = () => STAR_AT + (run.endless ? 0 : args.session.result.stars || 0) * STAR_GAP + 0.1;
   function timeline(dt) {
-    const a = anim, n = run.endless ? 0 : args.session.result.stars || 0, end = STAR_AT + n * STAR_GAP;
+    const a = anim, n = run.endless ? 0 : args.session.result.stars || 0;
     a.t += dt;
     for (let i = 0; i < 3; i++) a.k[i] = Math.max(0, Math.min(1, (a.t - STAR_AT - i * STAR_GAP) / STAR_POP));
     while (a.shown < n && a.t >= STAR_AT + a.shown * STAR_GAP) G.sfx('star', a.shown++);
-    if (newBest && !a.stamped && a.t >= end + 0.1) { a.stamped = true; G.sfx('stamp'); }
-    if (!a.music && a.t >= end + 1.6) { a.music = true; G.audio.setMusic(true, 'menu'); }
+    a.stamp = Math.max(0, Math.min(1, (a.t - stampAt()) / 0.22));
+    if (!a.stamped && a.t >= stampAt()) { a.stamped = true; if (run.endless ? newBest : win()) G.sfx('stamp'); }
+    if (!a.music && a.t >= stampAt() + 1.5) { a.music = true; G.audio.setMusic(true, 'menu'); }
   }
 
   const S = {
@@ -50,14 +56,21 @@ module.exports = function createResult(G) {
     enter(a) {
       args = a; run = runOf(a);
       const r = a.session.result;
+      timeRecord = false;
       if (run.endless) {
         prevBest = G.state.best(run.mode, run.def.day);
         newBest = G.state.recordBest(run.mode, r.distance, run.def.day);
-      } else newBest = r.win && G.state.recordStars(a.level, r.stars);
+      } else {
+        newBest = r.win && G.state.recordStars(a.level, r.stars);
+        if (r.win) {
+          const had = G.state.bestTime(a.level);
+          timeRecord = G.state.recordTime(a.level, r.time) && had > 0;   // 第一次通过不算“新纪录”
+        }
+      }
       G.audio.setMusic(false);
       G.toasts.length = 0;
       G.P.share(title(), false, imageUrl());   // 右上角菜单转发也带上成绩
-      anim = { t: 0, k: [0, 0, 0], shown: 0, stamped: !newBest, music: false };
+      anim = { t: 0, k: [0, 0, 0], shown: 0, stamp: 0, stamped: false, music: false };
       S.L = layout();
     },
     update(dt) { S.L = layout(); timeline(dt); },
@@ -65,80 +78,119 @@ module.exports = function createResult(G) {
       const { ctx } = G, s = args.session, r = s.result;
       if (!S.L.box) S.L = layout();
       const L = S.L, b = L.box;
-      G.scenes.play.draw();
-      overlay(G, 0.5);
-      panel(ctx, b, { kind: 'scroll' });
+      G.scenes.play.draw(true);   // 只要路和车，不要比赛的顶栏、道具
+      overlay(G, 0.42);
+      panel(ctx, b, { kind: 'solid', ticks: true });
       if (run.endless) drawEndless(b, r); else drawLevel(b, r, s.def);
-      // 开局的三个字
-      ROLES.forEach((role, i) => drawRoleCard(ctx, L.cards[i], role, s.setup[role]));
-      if (newBest && anim.stamped) {
-        ctx.save();
-        ctx.translate(b.x + b.w - 38, b.y + 38);
-        ctx.rotate(-0.18);
-        seal(ctx, '新高', 0, 0, 50);
-        ctx.restore();
-      }
-      btn(G, L.retry, '再来', { size: 16 });
-      btn(G, L.edit, '改字', { kind: 'paper', size: 16 });
-      btn(G, L.menu, run.endless ? '主页' : '选关', { kind: 'paper', size: 16 });
-      if (run.endless) btn(G, L.share, '炫耀一下', { kind: 'red', icon: 'share', size: 17, bold: true });
-      else {
-        btn(G, L.next, '下一关', { kind: 'red', icon: 'next', size: 17, bold: true, disabled: !G.state.hasNext(args.level) });
-        btn(G, L.share, '炫耀一下', { kind: 'ghost', icon: 'share', size: 16 });
-      }
-      drawToasts(G, b.y + b.h + 24);
+      drawButtons();
+      drawToasts(G, b.y + b.h + 28);
     },
     tap(x, y) {
       const L = S.L, lv = args.level;
-      if (hit(L.retry, x, y)) { G.sfx('tap'); G.go('play', Object.assign(again(run), { picks: args.picks })); }
+      if (L.next && hit(L.next, x, y)) { G.sfx('tap'); G.go('setup', { level: lv + 1 }); }
+      else if (hit(L.retry, x, y)) { G.sfx('tap'); G.go('play', Object.assign(again(run), { picks: args.picks })); }
       else if (hit(L.edit, x, y)) { G.sfx('tap'); G.go('setup', again(run)); }
-      else if (hit(L.menu, x, y)) { G.sfx('tap'); if (run.endless) G.go('title'); else G.go('levels', { level: lv }); }
       else if (hit(L.share, x, y)) { G.sfx('tap'); G.P.share(title(), true, imageUrl()); }
-      else if (!run.endless && hit(L.next, x, y) && G.state.hasNext(lv)) { G.sfx('tap'); G.go('setup', { level: lv + 1 }); }
+      else if (hit(L.menu, x, y)) { G.sfx('tap'); if (run.endless) G.go('title'); else G.go('levels', { level: lv }); }
     },
   };
 
-  // 三列小数据：标题、数值、说明
-  function stat(x, y, label, value, hint, color) {
-    const { ctx } = G;
-    text(ctx, label, x, y, 11, COLOR.inkSoft);
-    text(ctx, value, x, y + 22, 18, color || COLOR.ink, 'center', true);
-    if (hint) text(ctx, hint, x, y + 42, 10, COLOR.inkSoft);
+  function drawButtons() {
+    const L = S.L;
+    const p = { kind: 'primary', size: 22 }, g = { size: 15 };
+    if (run.endless) {
+      btn(G, L.share, '分享成绩', Object.assign({ icon: 'share' }, p));
+      btn(G, L.retry, '再来一趟', Object.assign({ icon: 'retry', iconColor: COLOR.accent }, g));
+      btn(G, L.edit, '改车', Object.assign({ icon: 'edit' }, g));
+      btn(G, L.menu, '主页', Object.assign({ icon: 'home' }, g));
+    } else if (!win()) {
+      btn(G, L.retry, '再测一次', Object.assign({ icon: 'retry' }, p));
+      btn(G, L.edit, '改车', Object.assign({ icon: 'edit', iconColor: COLOR.accent }, g));
+      btn(G, L.share, '分享', Object.assign({ icon: 'share' }, g));
+      btn(G, L.menu, '选关', Object.assign({ icon: 'back' }, g));
+    } else {
+      if (L.next) {
+        btn(G, L.next, '下一项', Object.assign({ icon: 'next' }, p));
+        btn(G, L.menu, '选关', { kind: 'bare', icon: 'back', size: 15 });
+      } else btn(G, L.menu, '返回选关', Object.assign({ icon: 'back' }, p));
+      btn(G, L.retry, '再测一次', Object.assign({ icon: 'retry', iconColor: COLOR.accent }, g));
+      btn(G, L.edit, '改车', Object.assign({ icon: 'edit' }, g));
+      btn(G, L.share, '分享', Object.assign({ icon: 'share', iconColor: COLOR.accent }, g));
+    }
   }
-  function stats(b, y, cols) {
-    const cw = (b.w - 36) / cols.length;
-    cols.forEach((c, i) => stat(b.x + 18 + cw * (i + 0.5), y, c[0], c[1], c[2], c[3]));
+
+  // 报告头：大标题 + 小标题，右边盖章
+  function head(b, sub, mark, color) {
+    const { ctx } = G, x0 = b.x + 24;
+    heading(ctx, '测试报告', x0, b.y + 42, 30, COLOR.text, 'left');
+    text(ctx, sub, x0, b.y + 72, 13, COLOR.sub, 'left');
+    if (mark) stamp(ctx, mark, b.x + b.w - 30 - measure(ctx, mark, 26, 'title') / 2 - 12, b.y + 50, 46, { color, t: anim.stamp, rot: -0.1 });
+    rule(ctx, b.x + 16, b.x + b.w - 16, b.y + 94);
+  }
+
+  // 表格一行：项目 | 数值 [标签] | 右边的说明
+  function line(b, y, label, value, opt) {
+    opt = opt || {};
+    const { ctx } = G, x0 = b.x + 24, x1 = b.x + b.w - 24, cy = y + 21;
+    heading(ctx, label, x0, cy, 15, COLOR.text, 'left');
+    vrule(ctx, x0 + 46, y + 11, y + 31);
+    let vx = x0 + 60;
+    if (value != null) {
+      vx += mono(ctx, value, vx, cy + 1, 22, COLOR.text, 'left');
+      if (opt.unit) { text(ctx, opt.unit, vx + 4, cy + 3, 13, COLOR.sub, 'left'); vx += 4 + measure(ctx, opt.unit, 13); }
+    }
+    if (opt.tag) tag(ctx, opt.tag, vx + 10, cy, { size: 11 });
+    if (opt.hint) {
+      const hw = text(ctx, opt.hint, x1, cy, 12, opt.hintColor || COLOR.sub, 'right') || measure(ctx, opt.hint, 12);
+      vrule(ctx, x1 - hw - 12, y + 11, y + 31);
+    }
+    if (opt.draw) opt.draw(vx, cy);
+    if (!opt.last) rule(ctx, b.x + 16, b.x + b.w - 16, y + 42, 'rgba(255,255,255,0.1)');
+  }
+
+  // 车：三个零件的缩略图
+  function carRow(b, y) {
+    const { ctx } = G, s = args.session;
+    line(b, y, '车', null, {
+      last: true,
+      draw: (x, cy) => ROLES.forEach((role, i) => {
+        const cx = x + 18 + i * 44;
+        panel(ctx, { x: cx - 18, y: cy - 16, w: 36, h: 32 }, { kind: 'slot', r: 4 });
+        drawPart(ctx, s.setup[role], role, cx, cy, 24);
+      }),
+    });
   }
 
   function drawLevel(b, r, def) {
-    const { ctx, W } = G;
-    text(ctx, def.id + ' ' + def.name, W / 2, b.y + 24, 12, COLOR.inkSoft);
-    heading(ctx, r.win ? '到达终点' : '没能到终点', W / 2, b.y + 54, 26, r.win ? COLOR.ink : COLOR.red);
-    stars(ctx, r.stars, 3, W / 2, b.y + 104, 40, { t: anim.k });
-    stats(b, b.y + 146, [
-      ['用时', r.time.toFixed(1) + ' 秒', '两星 ' + def.targetTime + ' 秒内', r.win && r.time <= def.targetTime ? COLOR.red : null],
-      ['接雨', r.rain + ' 滴', '三星 ' + def.targetRain + ' 滴', r.win && r.rain >= def.targetRain ? COLOR.red : null],
-      ['道具', r.itemsUsed + ' 个', null],
-    ]);
+    const { ctx } = G, cx = b.x + b.w / 2;
+    head(b, levelTitle(def), r.win ? '通过' : '未通过', r.win ? COLOR.accent : COLOR.danger);
+    stars(ctx, r.stars, 3, cx, b.y + 124, 36, { t: anim.k, gap: 1.5 });
+    // 三颗星各要什么：拿到的点亮。第三颗：赢了以后除掉“到终点”“时间”剩下的那颗
+    const timeOk = r.win && r.time <= def.targetTime, got = [r.win, timeOk, r.win && r.stars - 1 - (timeOk ? 1 : 0) > 0];
+    starReqs(ctx, { x: b.x + 14, y: b.y + 150, w: b.w - 28, h: 32 }, def, got);
+    rule(ctx, b.x + 16, b.x + b.w - 16, b.y + 190);
+    const y = b.y + 192;
+    line(b, y, '用时', r.time.toFixed(1), { unit: 's', tag: timeRecord ? '新纪录' : null, hint: '两星 ≤ ' + def.targetTime + ' s', hintColor: timeOk ? COLOR.accent : COLOR.sub });
+    line(b, y + 42, '接雨', String(r.rain), { unit: '滴', hint: r.mass != null ? '车重 ' + r.mass.toFixed(1) + ' kg' : null });
+    carRow(b, y + 84);
   }
 
   function drawEndless(b, r) {
-    const { ctx, W } = G;
-    text(ctx, run.mode === 'daily' ? MODE_NAME.daily + ' · ' + dateLabel(run.def.day) : MODE_NAME.endless, W / 2, b.y + 24, 12, COLOR.inkSoft);
-    // 距离：大数字 + “米”
-    const n = String(r.distance);
-    ctx.font = font(60, true, 'title');
-    const nw = ctx.measureText(n).width, x0 = W / 2 - (nw + 24) / 2;
-    heading(ctx, n, x0, b.y + 84, 60, COLOR.ink, 'left');
-    text(ctx, '米', x0 + nw + 6, b.y + 98, 18, COLOR.ink, 'left', true);
+    const { ctx } = G, cx = b.x + b.w / 2;
+    const sub = run.mode === 'daily' ? MODE_NAME.daily + ' · ' + dateLabel(run.def.day) : MODE_NAME.endless;
+    head(b, sub, newBest ? '新纪录' : null, COLOR.accent);
+    // 距离：大数字 + m
+    const n = String(r.distance), nw = measure(ctx, n, 58, 'mono'), uw = measure(ctx, 'm', 22, 'mono'), x0 = cx - (nw + 6 + uw) / 2;
+    mono(ctx, n, x0, b.y + 136, 58, COLOR.text, 'left');
+    mono(ctx, 'm', x0 + nw + 6, b.y + 148, 22, COLOR.sub, 'left');
     const today = run.mode === 'daily' ? '今天' : '';
-    const sub = newBest ? (prevBest ? '比' + today + '之前的 ' + prevBest + ' 米更远' : today + '第一趟就是纪录') : today + '最好 ' + prevBest + ' 米 · 还差 ' + (prevBest - r.distance) + ' 米';
-    text(ctx, sub, W / 2, b.y + 132, 13, newBest ? COLOR.red : COLOR.inkSoft, 'center', newBest);
-    stats(b, b.y + 156, [
-      ['用时', r.time.toFixed(1) + ' 秒', null],
-      ['接雨', r.rain + ' 滴', null],
-      ['道具', r.itemsUsed + ' 个', null],
-    ]);
+    const s = newBest ? (prevBest ? '比' + today + '之前的 ' + prevBest + ' m 更远' : today + '第一趟就是纪录') : today + '最好 ' + prevBest + ' m · 还差 ' + (prevBest - r.distance) + ' m';
+    text(ctx, s, cx, b.y + 180, 13, newBest ? COLOR.accent : COLOR.sub, 'center');
+    rule(ctx, b.x + 16, b.x + b.w - 16, b.y + 200);
+    const y = b.y + 202;
+    line(b, y, '用时', r.time.toFixed(1), { unit: 's', hint: '道具 ' + r.itemsUsed + ' 个' });
+    line(b, y + 42, '接雨', String(r.rain), { unit: '滴', hint: r.mass != null ? '车重 ' + r.mass.toFixed(1) + ' kg' : null });
+    carRow(b, y + 84);
   }
 
   return S;

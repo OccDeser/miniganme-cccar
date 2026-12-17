@@ -1,8 +1,9 @@
-// 写字板：收集笔画，停笔一会儿自动识别，给出候选字。
-// 用法：const pad = createPad(G, (ch, fresh) => {...})；每帧 pad.update(dt)，画 pad.draw(rect, hint)。
-// 触摸先交给 pad.touch(type, t, rect)，返回 true 表示写字板接管了这次触摸。
-const { COLOR, text, roundRect, hit } = require('./draw.js');
-const { btn } = require('./ui.js');
+// 画板：收集笔画，停笔一会儿自动识别，给出备选。
+// 用法：const pad = createPad(G, (ch, fresh) => {...})；每帧 pad.update(dt)，画 pad.draw(hint, opt)。
+// 触摸先交给 pad.touch(type, t, rect)，返回 true 表示画板接管了这次触摸。
+// 外观（深色工程网格纸、清除按钮）用 ui.js 的 board()；笔迹的画法在下面 ink()（#13 负责）。
+const { COLOR, text, hit } = require('./draw.js');
+const { btn, board } = require('./ui.js');
 const brush = require('./brush.js');
 
 const RECOG_DELAY = 0.55;   // 停笔多久自动识别（秒）
@@ -21,7 +22,7 @@ function createPad(G, onPick) {
   pad.layout = function (y, maxBottom) {
     const size = Math.max(110, Math.min(G.W - 24, maxBottom - y));
     pad.rect = { x: (G.W - size) / 2, y, w: size, h: size };
-    pad.clear = { x: pad.rect.x + pad.rect.w - 58, y: pad.rect.y + 6, w: 52, h: 30 };
+    pad.clear = { x: pad.rect.x + pad.rect.w - 62, y: pad.rect.y + 8, w: 54, h: 30 };
     return pad.rect;
   };
 
@@ -68,22 +69,11 @@ function createPad(G, onPick) {
     if (pad.ghostT > 0) pad.ghostT -= dt;
   };
 
-  pad.draw = function (hint) {
+  // opt：board() 的参数（axle 轮轴准星、mounts 安装点、label 角上小字）
+  pad.draw = function (hint, opt) {
     const ctx = G.ctx, p = pad.rect;
-    roundRect(ctx, p.x, p.y, p.w, p.h, 12);
-    ctx.fillStyle = COLOR.panel; ctx.fill();
-    ctx.strokeStyle = COLOR.red; ctx.lineWidth = 2; ctx.stroke();
-    ctx.save();
-    ctx.strokeStyle = 'rgba(168,50,42,0.25)'; ctx.lineWidth = 1;
-    if (ctx.setLineDash) ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y + p.h / 2); ctx.lineTo(p.x + p.w, p.y + p.h / 2);
-    ctx.moveTo(p.x + p.w / 2, p.y); ctx.lineTo(p.x + p.w / 2, p.y + p.h);
-    ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + p.w, p.y + p.h);
-    ctx.moveTo(p.x + p.w, p.y); ctx.lineTo(p.x, p.y + p.h);
-    ctx.stroke();
-    ctx.restore();
-    if (!pad.strokes.length && !pad.cur && hint) text(ctx, hint, p.x + p.w / 2, p.y + p.h - 22, 13, COLOR.inkSoft);
+    board(ctx, p, opt);
+    if (!pad.strokes.length && !pad.cur && hint) text(ctx, hint, p.x + p.w / 2, p.y + p.h - 20, 13, COLOR.sub);
     // 毛笔笔迹：写得慢粗、快细，起笔顿，快速抬笔出锋（brush.trail）
     const ink = (list, alpha, live) => {
       for (const st of list) brush.trail(ctx, st, { width: Math.max(7, p.w * 0.05), em: p.w, top: p.y, color: COLOR.ink, alpha, live, px: 1 / (G.dpr || 2) });
@@ -91,7 +81,7 @@ function createPad(G, onPick) {
     if (pad.ghost && pad.ghostT > 0) ink(pad.ghost, Math.min(1, pad.ghostT * 2) * 0.8);
     ink(pad.strokes, 1);
     if (pad.cur) ink([pad.cur], 1, true);
-    if (pad.strokes.length) btn(G, pad.clear, '清除', { size: 13, fill: 'rgba(0,0,0,0.6)', r: 8, flat: true });
+    if (pad.strokes.length) btn(G, pad.clear, '清除', { size: 13 });
   };
 
   return pad;

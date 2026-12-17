@@ -1,9 +1,10 @@
-// 加载：载入图片和字体，分批预处理字库（手写识别要用），不卡画面
-const { COLOR, text, roundRect } = require('../draw.js');
-const BRAND = require('../brand.js');
+// 加载：载入图片和字体，分批预处理识别要用的数据，不卡画面。
+// 背景图这时还没载入，画面全用代码画：深色底、logo、一道细进度条。
+const { COLOR, text } = require('../draw.js');
+const { logo, mono, rule } = require('../ui.js');
 
 module.exports = function createLoading(G) {
-  let done = false;
+  let done = false, grad = null;
   G.assets.start();
   const progress = () => ((G.rec.isReady() ? 1 : G.rec.prepare(0)) * 0.7 + G.assets.progress() * 0.3);
   return {
@@ -12,11 +13,18 @@ module.exports = function createLoading(G) {
     },
     draw() {
       const { ctx, W, H } = G, p = progress();
-      ctx.fillStyle = COLOR.paper; ctx.fillRect(0, 0, W, H);
-      text(ctx, BRAND.name, W / 2, H * 0.4, 40, COLOR.ink, 'center', true);
-      roundRect(ctx, W * 0.2, H * 0.5, W * 0.6, 10, 5); ctx.fillStyle = COLOR.paperDark; ctx.fill();
-      roundRect(ctx, W * 0.2, H * 0.5, W * 0.6 * p, 10, 5); ctx.fillStyle = COLOR.ink; ctx.fill();
-      text(ctx, '正在铺开字帖…', W / 2, H * 0.5 + 30, 14, COLOR.inkSoft);
+      if (!grad) {
+        grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, '#22324F'); grad.addColorStop(0.55, '#141B28'); grad.addColorStop(1, COLOR.night);
+      }
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+      logo(ctx, W / 2, H * 0.42, Math.min(W * 0.72, 300));
+      // 进度：细线 + 百分比
+      const bw = Math.min(W - 96, 240), bx = Math.round((W - bw) / 2), by = Math.round(H * 0.6);
+      rule(ctx, bx, bx + bw, by, 'rgba(255,255,255,0.16)');
+      ctx.fillStyle = COLOR.accent; ctx.fillRect(bx, by - 0.5, Math.round(bw * p), 2);
+      text(ctx, '正在准备试车场', bx, by + 20, 12, COLOR.sub, 'left');
+      mono(ctx, Math.round(p * 100) + '%', bx + bw, by + 20, 13, COLOR.text, 'right');
     },
     tap() {},
   };

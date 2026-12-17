@@ -1,4 +1,4 @@
-// 存档和设置：星数、每关上次用的字、写过的字、无尽和每日的最好成绩、声音震动开关
+// 存档和设置：星数、每关最好用时、每关上次用的零件、用过的零件、无尽和每日的最好成绩、声音震动开关
 const LEVELS = require('../core/levels.js');
 
 const SAVE_KEY = 'ccc_progress_v1';
@@ -8,6 +8,7 @@ const MODES_UNLOCK = '1-3';
 function createState(P) {
   const d = Object.assign({
     stars: [],          // 每关最好星数
+    times: [],          // 每关通过时的最好用时（秒）
     picks: [],          // 每关上次开局的三个字
     mpicks: {},         // 无尽、每日上次开局的三个字：{ endless: {...}, daily: {...} }
     chars: '',          // 写过（用上车）的字，去重
@@ -17,6 +18,7 @@ function createState(P) {
   }, P.load(SAVE_KEY, null) || {});
   if (!Array.isArray(d.stars)) d.stars = [];
   if (!Array.isArray(d.picks)) d.picks = [];
+  if (!Array.isArray(d.times)) d.times = [];
   if (!d.mpicks || typeof d.mpicks !== 'object') d.mpicks = {};
   if (!d.best || typeof d.best !== 'object') d.best = {};
   d.settings = Object.assign({ sound: true, music: true, vibrate: true }, d.settings);
@@ -36,6 +38,9 @@ function createState(P) {
     stars: i => d.stars[i] || 0,
     totalStars: () => d.stars.reduce((a, b) => a + (b || 0), 0),
     recordStars(i, n) { if (n > (d.stars[i] || 0)) { d.stars[i] = n; S.save(); return true; } return false; },
+    // 通过时的最好用时（秒，没通过过是 0）；记一次，破纪录返回 true
+    bestTime: i => d.times[i] || 0,
+    recordTime(i, t) { if (t > 0 && (!d.times[i] || t < d.times[i])) { d.times[i] = Math.round(t * 10) / 10; S.save(); return true; } return false; },
     // i：关卡序号，或模式名 'endless' / 'daily'
     picksFor: (i, def) => Object.assign({}, def.start, pickStore(i)[i] || {}),
     setPicks(i, p) { if (typeof i === 'string' || i >= 0) { pickStore(i)[i] = Object.assign({}, p); S.save(); } },

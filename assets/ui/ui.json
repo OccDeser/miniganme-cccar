@@ -1,303 +1,58 @@
 {
-  "note": "由 tools/assets/ui.js 生成，不要手改。所有图按 3 倍像素画（逻辑尺寸 = 像素 / 3）。border 是九宫格四边 [左, 上, 右, 下]，单位原图像素；pad 是图里卡片外面留的投影边。设计说明见 README.md",
-  "scale": 3,
+  "note": "由 tools/assets/ui.js 生成，不要手改。图标、面板、按钮、logo 都用代码画（js/game/ui.js），没有图。设计说明见 README.md",
   "palette": {
-    "paper": "#f4eddc",
-    "paperDark": "#e6dcc4",
-    "card": "#fbf6ea",
-    "scrollCore": "#f7f0e0",
-    "ink": "#1f1d1a",
-    "inkBrush": "#1d1b18",
-    "inkSoft": "#5b554b",
-    "textOnInk": "#f6efdf",
-    "red": "#b3302a",
-    "redSoft": "#f0b49a",
-    "gold": "#d19a2a",
-    "rainBlue": "#2f5f8f",
-    "paperBtn": "rgba(92,72,44,0.30)",
-    "disabledBtn": "rgba(92,72,44,0.20)",
-    "overlay": "rgba(22,19,15,0.36) + 四周暗角"
+    "accent": "#F2C230",
+    "onAccent": "#14161A",
+    "glass": "rgba(18,24,36,0.72)",
+    "solid": "rgba(16,21,31,0.92)",
+    "line": "rgba(255,255,255,0.16)",
+    "text": "#F2F4F7",
+    "sub": "#9AA4B2",
+    "faint": "#5E6877",
+    "danger": "#E5484D",
+    "water": "#5FC4D8",
+    "stripe": "#111111",
+    "part": "#E9E9E4",
+    "partEdge": "#4A4E56",
+    "overlay": "rgba(8,11,17,0.62)"
   },
   "fonts": {
     "title": {
       "file": "assets/fonts/title.ttf",
-      "family": "CCC Brush",
-      "from": "马善政毛笔楷书 Ma Shan Zheng（OFL）",
-      "usage": "标题、按钮、印章、部位名；不要加粗"
+      "family": "CCC Display",
+      "from": "得意黑 Smiley Sans Oblique（OFL）",
+      "usage": "logo、标题、主按钮；单一字重，不要加粗"
     },
     "body": {
       "file": "assets/fonts/body.ttf",
       "family": "CCC Text",
-      "from": "霞鹜文楷 Medium（OFL）",
-      "usage": "正文、说明、数字"
+      "from": "思源黑体 Noto Sans SC 500（OFL）",
+      "usage": "正文、说明、次按钮"
+    },
+    "mono": {
+      "file": "assets/fonts/mono.ttf",
+      "family": "CCC Mono",
+      "from": "Barlow Semi Condensed SemiBold（OFL）",
+      "usage": "数字、尺寸标注、HUD；只有 ASCII"
     }
   },
   "images": {
-    "paper": {
-      "file": "paper.jpg",
-      "w": 384,
-      "h": 384,
-      "bytes": 6604,
-      "usage": "宣纸纹理，四边无缝，平铺（Cocos: Sprite TILED）。整屏背景、面板纸面都铺它",
-      "display": "按原像素平铺（3 倍屏上 128×128 逻辑像素一块）"
-    },
-    "title": {
-      "file": "title.jpg",
-      "w": 480,
-      "h": 1040,
-      "bytes": 20688,
-      "usage": "标题页整屏背景（纸 + 日 + 远山 + 小舟），铺满裁切、底边对齐",
-      "display": "宽 ≥ 屏宽，等比放大"
-    },
-    "brush": {
-      "file": "brush.png",
-      "w": 480,
-      "h": 120,
-      "bytes": 12697,
-      "usage": "按钮底：一笔横画，白色蒙版，用颜色乘出 ink / red / paper（Sprite.color）。左右端头不拉伸，中间横向拉伸（中段每一列都一样，拉多长都没有接缝；按钮很短时把端头整段压窄，不要裁）",
-      "border": [
-        120,
-        0,
-        120,
-        0
-      ],
-      "tint": true,
-      "display": "节点高 = 按钮高 × 1.22（笔身约占图高 80%），节点宽 = 按钮宽 + 按钮高 × 0.12，居中"
-    },
-    "ring": {
-      "file": "ring.png",
-      "w": 480,
-      "h": 120,
-      "bytes": 5700,
-      "usage": "空心按钮（ghost）：毛笔勾的一圈，白色蒙版",
-      "border": [
-        120,
-        0,
-        120,
-        0
-      ],
-      "tint": true,
-      "display": "同 brush"
-    },
-    "panel": {
-      "file": "panel.png",
-      "w": 120,
-      "h": 120,
-      "bytes": 4244,
-      "usage": "纸卡片：毛边、做旧的边、内框细线、投影。中心是平色，叠一层 paper 纹理（38% 不透明）更像纸",
-      "border": [
-        40,
-        40,
-        40,
-        40
-      ],
-      "pad": [
-        8,
-        8,
-        8,
-        8
-      ],
-      "display": "节点每边比卡片大 pad/3 ≈ 2.7 逻辑像素"
-    },
-    "panel-ink": {
-      "file": "panel-ink.png",
-      "w": 120,
-      "h": 120,
-      "bytes": 2315,
-      "usage": "深色卡片（选中的部位卡等），上面的字用 #f6efdf",
-      "border": [
-        40,
-        40,
-        40,
-        40
-      ],
-      "pad": [
-        8,
-        8,
-        8,
-        8
-      ]
-    },
-    "panel-slot": {
-      "file": "panel-slot.png",
-      "w": 120,
-      "h": 120,
-      "bytes": 2203,
-      "usage": "凹进去的格子（空候选、进度条底）",
-      "border": [
-        40,
-        40,
-        40,
-        40
-      ],
-      "pad": [
-        6,
-        6,
-        6,
-        6
-      ]
-    },
-    "panel-on": {
-      "file": "panel-on.png",
-      "w": 120,
-      "h": 120,
-      "bytes": 3541,
-      "usage": "选中：朱红双线框，叠在 panel 上面",
-      "border": [
-        40,
-        40,
-        40,
-        40
-      ],
-      "pad": [
-        8,
-        8,
-        8,
-        8
-      ]
-    },
-    "mount": {
-      "file": "mount.png",
-      "w": 180,
-      "h": 180,
-      "bytes": 27037,
-      "usage": "卷轴装裱（弹窗）：外圈赭色绫子 + 隔水细边；中间透明，下面先铺纸心 #f7f0e0 + paper 纹理（70%）",
-      "border": [
-        60,
-        60,
-        60,
-        60
-      ],
-      "pad": [
-        6,
-        6,
-        6,
-        6
-      ],
-      "core": 38,
-      "display": "纸心离图边 38 像素（约 12.7 逻辑像素）"
-    },
-    "roller": {
-      "file": "roller.png",
-      "w": 360,
-      "h": 48,
-      "bytes": 2483,
-      "usage": "卷轴的天杆、地杆：深色木杆 + 象牙轴头，横向拉伸",
-      "border": [
-        60,
-        0,
-        60,
-        0
-      ],
-      "display": "高 16 逻辑像素，比弹窗左右各长 7；上杆中心在弹窗上边往上 4，下杆在下边往下 3"
-    },
-    "seal": {
-      "file": "seal.png",
-      "w": 160,
-      "h": 160,
-      "bytes": 22128,
-      "usage": "方印底（白文：红底，字挖空）。字用 title 字体，挖空露出底下的纸；再叠 seal-grain 挖出残破",
-      "display": "1 字：字号 = 印宽 × 0.62；2 字竖排 × 0.40；3、4 字 × 0.37（三字时右边一字 × 1.3）"
-    },
-    "seal-round": {
-      "file": "seal-round.png",
-      "w": 160,
-      "h": 160,
-      "bytes": 18765,
-      "usage": "圆印底（白文）"
-    },
-    "seal-line": {
-      "file": "seal-line.png",
-      "w": 160,
-      "h": 160,
-      "bytes": 10918,
-      "usage": "方印框（朱文：红字红框，中间透明）"
-    },
-    "seal-line-round": {
-      "file": "seal-line-round.png",
-      "w": 160,
-      "h": 160,
-      "bytes": 10849,
-      "usage": "圆印框（朱文）"
-    },
-    "seal-grain": {
-      "file": "seal-grain.png",
-      "w": 160,
-      "h": 160,
-      "bytes": 3497,
-      "usage": "印章残破颗粒，用 destination-out（或做成遮罩）盖在整方印上，不透明度 75%"
-    },
-    "star": {
-      "file": "star.png",
-      "w": 128,
-      "h": 128,
-      "bytes": 8933,
-      "usage": "朱红印星（拿到的星）",
-      "display": "显示边长 = 星距 × 1.09；每颗略转 -8° / 3° / 7°"
-    },
-    "star-off": {
-      "file": "star-off.png",
-      "w": 128,
-      "h": 128,
-      "bytes": 7999,
-      "usage": "空星：淡墨描边"
-    },
-    "icons": {
-      "file": "icons.png",
-      "w": 720,
-      "h": 600,
-      "bytes": 74434,
-      "usage": "图标图集，白色蒙版，6 列 × 5 行，每格 120，顺序见 order。用颜色乘出墨色、朱红等",
-      "tint": true,
-      "cell": 120,
-      "cols": 6,
-      "order": [
-        "swap",
-        "ball",
-        "skill",
-        "fly",
-        "dash",
-        "jump",
-        "float",
-        "steady",
-        "grow",
-        "star",
-        "lock",
-        "pause",
-        "back",
-        "next",
-        "close",
-        "play",
-        "retry",
-        "home",
-        "sound",
-        "music",
-        "vibrate",
-        "share",
-        "book",
-        "endless",
-        "daily",
-        "settings",
-        "rain",
-        "flag",
-        "clock",
-        "ruler"
-      ]
-    },
-    "logo": {
-      "file": "logo.png",
-      "w": 720,
-      "h": 300,
-      "bytes": 148479,
-      "usage": "游戏名书法 + 印章（名字来自 js/game/brand.js，改名后重新生成）",
-      "display": "宽 = 屏宽 × 0.8，高按比例"
+    "bg": {
+      "file": "bg.jpg",
+      "w": 750,
+      "h": 1624,
+      "bytes": 71654,
+      "usage": "菜单背景（首页、选关、造车、设置、图纸）：试车场黎明，竖版。宽铺满，平台顶边对齐到要放车的 y（顶边在图高的 deck 比例处），图上下不够用 top / bottom 色补",
+      "deck": 0.62,
+      "top": "#314E7C",
+      "bottom": "#121824"
     },
     "share": {
       "file": "share.jpg",
       "w": 500,
       "h": 400,
-      "bytes": 18897,
-      "usage": "进包的转发图（5:4）",
+      "bytes": 35694,
+      "usage": "进包的转发图（5:4）：试车场 + 一辆三笔画的车 + logo + 宣传语",
       "display": "500×400"
     }
   }

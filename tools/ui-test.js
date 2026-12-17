@@ -192,7 +192,7 @@ function defaultFlow(H, out) {
   T.shot('10-fly');
   T.expect(T.toScene('result', 60 * 150), '到终点进入结算');
   T.step(60); T.shot('11-result');
-  T.tap(T.L().edit, '改字'); T.expect(T.toScene('setup'), '回到备车');
+  T.tap(T.L().edit, '改车'); T.expect(T.toScene('setup'), '回到备车');
   T.expect(T.S().picks.front === '飞' && T.S().picks.body === '山', '备车保留上次的字');
   T.expect((T.store.ccc_progress_v1.stars[0] || 0) > 0, '存了星数');
   return T;

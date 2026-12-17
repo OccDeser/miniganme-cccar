@@ -57,7 +57,7 @@ function pauseFlow(H, out) {
   T.expect(!T.S().paused, '回来点继续');
 
   // 换字写到一半切后台：回来以后写字板还能用
-  T.tap(T.L().items.swap, '换字'); T.step(20);
+  T.tap(T.L().items.swap, '重画'); T.step(20);
   T.expect(!!s().swap, '打开换字');
   const pad = T.L().pad;
   T.touch('start', pad.x + pad.w / 2, pad.y + pad.h / 3, 3);
@@ -80,7 +80,7 @@ function pauseFlow(H, out) {
   T.expect(save().settings.sound === true && save().settings.music === true, '再点一次都打开');
 
   // 暂停 → 改字
-  T.tap(menu().L.edit, '改字');
+  T.tap(menu().L.edit, '改车');
   T.expect(T.toScene('setup'), '改字：回到备车');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '再出发');
   T.expect(!T.S().paused, '重新进比赛时没有暂停');
