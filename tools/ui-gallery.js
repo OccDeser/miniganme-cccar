@@ -209,7 +209,7 @@ async function main() {
       ui.btn(G, b, ui.ITEM_LABEL[it], { icon: ui.ITEM_ICON[it], size: 16, iconColor: D.COLOR.accent, disabled: i === 2 });
       ui.mono(ctx, '×' + (2 - i), b.x + b.w - 8, b.y + 11, 12, D.COLOR.sub, 'right');
     });
-    ui.drawCands(ctx, ui.row(6, 12, 710, 351, 40, 6), [], null, { hint: '画完自动换上' });
+    ui.inkBar(ctx, { x: 14, y: 712, w: 200, h: 18 }, 0.62);
   });
 }
 

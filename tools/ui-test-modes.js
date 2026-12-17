@@ -1,17 +1,18 @@
 // 玩法模式的界面测试（复用 ui-test.js 的 harness）：
-//   主菜单：无尽、每日没解锁时只提示；字帖、设置没有场景时提示“即将开放”
+//   主菜单：无尽、每日没解锁时只提示；图纸、设置没有场景时提示“即将开放”
 //   章节选关：翻页（箭头、圆点、横滑）、锁、星数、进来翻到下一关所在的章
-//   无尽之路：主菜单 → 备车 → 出发 → 卡住 10 秒自动结束 → 结算显示距离、新纪录 → 分享；再来一趟主动结束
-//   每日挑战：主菜单 → 备车 → 出发 → 主动结束 → 结算 → 分享标题带日期
+//   无尽之路：主菜单 → 造车（画一辆车身拖地、走不动的车）→ 出发 → 卡住 10 秒自动结束 → 结算显示距离、新纪录 → 分享；再来一趟主动结束
+//   每日挑战：主菜单 → 造车 → 出发 → 主动结束 → 结算 → 分享标题带日期
 //   node tools/ui-test-modes.js              截图放 shots/，812 和 667 两种屏幕高度
 //   node tools/ui-test-modes.js shots 667    只跑一种高度
 const fs = require('fs');
 const path = require('path');
 const { harness } = require('./ui-test.js');
+const SMALL_SCRAPER = [[-1.95, -0.66], [1.95, -0.66]];   // 比小圆轮还低的一根横梁：车身拖地，开不动
 
 const SHARE_IMG = path.join(__dirname, '..', 'assets', 'ui', 'share.jpg');
 
-// 无尽之路用的种子。换种子要先确认默认的车（「口」车身）在这条路上会卡住 10 秒
+// 无尽之路用的种子（路随便是哪条都行：车身拖地的车在哪都开不动）
 const ENDLESS_SEED = 5;
 // 快进：比赛里每帧走 0.1 秒（物理照常按固定步长算，只是少画几帧）
 function fastUntil(T, cond, max) { let n = 0; while (!cond() && n++ < max) T.step(1, 0.1); T.until(() => !T.G.isFading(), 60); return cond(); }
@@ -71,14 +72,17 @@ function modesFlow(H, out) {
 
   // ---- 无尽之路 ----
   T.step(40);
-  // 无尽之路的路是随机的，这里定死一条（种子 ENDLESS_SEED）：「十口十」开出去会在一段时间后卡住
+  // 无尽之路的路是随机的，这里定死一条（种子 ENDLESS_SEED）
   const rnd = Math.random; Math.random = () => (ENDLESS_SEED + 0.5) / 1e9;
   T.tap(T.L().endless, '无尽之路'); Math.random = rnd;
-  T.expect(T.toScene('setup'), '进入备车');
-  T.expect(T.S().mode === 'endless', '备车是无尽模式');
+  T.expect(T.toScene('setup'), '进入造车');
+  T.expect(T.S().mode === 'endless', '造车是无尽模式');
+  T.expect(T.S().stats.full, '无尽之路开局有一辆默认的车');
   T.shot('m06-endless-setup');
-  T.tap(T.L().tabs.body, '车身'); T.write('口');
-  T.expect(T.S().picks.body === '口', '车身写「口」');
+  T.tap(T.L().chips.find(c => c.name === 'small'), '小圆轮（后轮）');
+  T.tap(T.L().tabs.front, '前轮'); T.tap(T.L().chips.find(c => c.name === 'small'), '小圆轮（前轮）');
+  T.tap(T.L().tabs.body, '车身'); T.stroke(SMALL_SCRAPER);
+  T.expect(T.S().picks.rear === 'small' && T.S().picks.front === 'small' && Array.isArray(T.S().picks.body.pts) && T.S().stats.clearance < 0, '画一根比轮子还低的横梁当车身');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '进入比赛');
   const s = () => T.S().session;
   T.expect(T.S().mode === 'endless' && s().def.endless, '比赛是无尽模式');
@@ -91,8 +95,8 @@ function modesFlow(H, out) {
   T.shot('m08-endless-result');
   const n0 = T.calls.share.length;
   T.tap(T.L().share, '分享');
-  T.expect(T.calls.share.length === n0 + 1 && lastShare().title.indexOf(sess.result.distance + ' 米') >= 0 && lastShare().title.indexOf('口') >= 0,
-    '拉起转发，标题带距离和开局的字：' + lastShare().title);
+  T.expect(T.calls.share.length === n0 + 1 && lastShare().title.indexOf(sess.result.distance + ' 米') >= 0 && !/[{}]/.test(lastShare().title),
+    '拉起转发，标题带距离：' + lastShare().title);
   checkImage(lastShare());
   // 再来一趟，同一条路；马上点返回 = 主动结束
   T.tap(T.L().retry, '再来'); T.expect(T.toScene('play'), '再来一趟');
@@ -108,8 +112,8 @@ function modesFlow(H, out) {
   T.step(40); T.shot('m10-title-best');
 
   // ---- 每日挑战 ----
-  T.tap(T.L().daily, '每日挑战'); T.expect(T.toScene('setup'), '进入备车');
-  T.expect(T.S().mode === 'daily', '备车是每日挑战');
+  T.tap(T.L().daily, '每日挑战'); T.expect(T.toScene('setup'), '进入造车');
+  T.expect(T.S().mode === 'daily', '造车是每日挑战');
   T.shot('m11-daily-setup');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '进入比赛');
   T.expect(T.S().mode === 'daily' && s().def.day === today(), '比赛是今天的每日挑战');
@@ -125,9 +129,9 @@ function modesFlow(H, out) {
   T.expect(lastShare().title.indexOf(+m.slice(4, 6) + '月' + +m.slice(6) + '日') >= 0 && lastShare().title.indexOf(ds.result.distance + ' 米') >= 0,
     '每日挑战的分享标题带日期和距离：' + lastShare().title);
   checkImage(lastShare());
-  T.tap(T.L().edit, '改车'); T.expect(T.toScene('setup'), '回到备车改车');
+  T.tap(T.L().edit, '改车'); T.expect(T.toScene('setup'), '回到造车改车');
   T.expect(T.S().mode === 'daily', '还是每日挑战');
-  T.tap(T.L().back, '主页'); T.expect(T.toScene('title'), '备车返回主菜单');
+  T.tap(T.L().back, '主页'); T.expect(T.toScene('title'), '造车返回主菜单');
   return T;
 }
 

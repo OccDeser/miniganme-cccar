@@ -30,6 +30,24 @@ async function preload() {
   }
 }
 
+// 折线按间距 step（米）插密
+function dense(pts, step) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = 1; k <= n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+  }
+  return out;
+}
+// 测试用的手画零件（米）：有点歪的圆轮、开口朝上的槽、带齿的轮、船身
+const TAU = Math.PI * 2;
+const HAND = {
+  wheel: Array.from({ length: 61 }, (_, i) => { const a = 1.9 - i / 60 * TAU, r = 0.72 * (1 + 0.04 * Math.sin(a * 3)); return [r * Math.cos(a), r * Math.sin(a)]; }),
+  gear: Array.from({ length: 97 }, (_, i) => { const a = 1.2 - i / 96 * TAU, r = 0.66 + 0.18 * Math.max(0, Math.cos(a * 6)); return [r * Math.cos(a), r * Math.sin(a)]; }),
+  cup: [[-1.75, 1.35], [-1.68, 0.2], [-1.6, -0.32], [0, -0.38], [1.62, -0.3], [1.7, 0.3], [1.76, 1.3]],
+  hull: [[-1.9, 0.95], [-1.25, -0.4], [1.3, -0.38], [1.95, 0.9], [-1.9, 0.95]],
+};
+
 function harness(opt) {
   opt = opt || {};
   const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
@@ -39,7 +57,8 @@ function harness(opt) {
   fs.mkdirSync(out, { recursive: true });
   const canvas = createCanvas(W * DPR, H * DPR);
   const ctx = canvas.getContext('2d');
-  const touchCb = {}, store = {}, calls = { vibrate: 0, share: [] };
+  // opt.store：开局时存档里已有的东西（测旧存档迁移用）
+  const touchCb = {}, store = opt.store ? JSON.parse(JSON.stringify(opt.store)) : {}, calls = { vibrate: 0, share: [] };
   let screenMade = false;
   global.wx = {
     getWindowInfo: () => ({ windowWidth: W, windowHeight: H, pixelRatio: DPR, safeArea: H > 700 ? { top: 44, bottom: H - 34 } : { top: 20, bottom: H } }),
@@ -80,7 +99,6 @@ function harness(opt) {
   for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(root, 'js'))) delete require.cache[k];
   const { createPlatform } = require('../js/platform/wx.js');
   const { createGame } = require('../js/game/main.js');
-  const glyphs = require('../js/core/glyphs.js');
   const game = createGame(createPlatform());
   const G = game.G;
 
@@ -99,18 +117,23 @@ function harness(opt) {
       T.touch('start', x, y); T.touch('end', x, y); T.step(1);
       T.until(() => !G.isFading(), 60);
     },
-    // 在当前场景的写字板上写一个标准字
-    write(ch) {
-      const box = T.L().pad;
-      if (!box) throw new Error('当前场景没有写字板：' + G.sceneName);
-      for (const st of glyphs.strokesOf(ch)) {
-        const pts = st.map(([x, y]) => [box.x + 20 + x / 1024 * (box.w - 40), box.y + 20 + y / 1024 * (box.h - 40)]);
-        T.touch('start', pts[0][0], pts[0][1], 2);
-        for (const p of pts.slice(1)) T.touch('move', p[0], p[1], 2);
-        T.touch('end', pts[pts.length - 1][0], pts[pts.length - 1][1], 2);
-        T.step(2);
+    // 在当前场景的画板上画一笔：pts 是零件坐标（米，y 向上；轮子以轮轴为原点，车身以两轴中点为原点），按 3 厘米插密后
+    // 换成屏幕坐标一点点拖过去。opt.upto（0–1）只画前面这么多、不松手，返回 { finish() } 接着画完（截“画到一半”用）
+    stroke(pts, opt) {
+      opt = opt || {};
+      const pad = T.S().pad;
+      if (!pad || !pad.rect) throw new Error('当前场景没有画板：' + G.sceneName);
+      const P = dense(pts, 0.03).map(q => pad.toPx(q[0], q[1]));
+      const n = opt.upto != null && opt.upto < 1 ? Math.max(2, Math.round(P.length * opt.upto)) : P.length;
+      T.touch('start', P[0][0], P[0][1], 2);
+      for (const q of P.slice(1, n)) T.touch('move', q[0], q[1], 2);
+      const end = () => { const q = P[P.length - 1]; T.touch('end', q[0], q[1], 2); T.step(3); };
+      if (n < P.length) {
+        T.step(1);
+        return { finish() { for (const q of P.slice(n)) T.touch('move', q[0], q[1], 2); end(); } };
       }
-      T.step(45);
+      end();
+      return null;
     },
     shot(name) { const f = path.join(out, 'h' + H + '-' + name + '.png'); fs.writeFileSync(f, canvas.toBuffer('image/png')); return f; },
     hide() { if (touchCb.hide) touchCb.hide(); },
@@ -122,11 +145,12 @@ function harness(opt) {
 }
 
 // 测试用的固定关卡：默认流程把它放在第一关的位置，关卡怎么改都不影响界面测试。
-// 开局带一个换字，路上有一个球，「山」车身 + 「飞」前轮能跑到终点。没有 teach，不触发新手引导。
+// 开局三个零件都空着（从头画），带一个重画、一个弹跳；路上捡一个球、一个加力。没有 teach，不触发新手引导。
 const TEST_LEVEL = {
   name: '测试', tip: '界面测试用的关卡',
-  start: { front: '十', rear: '十', body: '一' },
+  start: {},
   items: { swap: 1 },
+  gadgets: { jump: 1 },
   targetTime: 40, targetRain: 30, timeLimit: 90,
   segments: [
     { t: 'flat', len: 14 },
@@ -135,7 +159,7 @@ const TEST_LEVEL = {
     { t: 'flat', len: 10, rain: true },
     { t: 'slope', len: 12, rise: -2.5 },
     { t: 'pit', w: 2, d: 0.9 },
-    { t: 'flat', len: 8 },
+    { t: 'flat', len: 8, pickup: 'dash' },
     { t: 'steps', n: 2, h: 0.6, w: 3 },
     { t: 'flat', len: 12 },
   ],
@@ -147,7 +171,10 @@ function useTestLevel() {
   Object.assign(L0, JSON.parse(JSON.stringify(TEST_LEVEL)));
 }
 
-// 默认流程：主菜单 → 闯关（章节选关，第一章第一关）→ 备车（写字、技能字表）→ 出发 → 换字 → 捡球用球 → 技能 → 结算 → 改字
+const isStroke = v => !!v && Array.isArray(v.pts);
+
+// 默认流程：主菜单 → 闯关（第一章第一关）→ 造车（空着的三个零件：画后轮、画车身、前轮点模板）→ 存图纸 → 图纸里选回来 →
+// 出发 → 重画后轮（再画一次纠正）→ 捡球用球 → 弹跳 → 捡到加力 → 结算 → 存图纸 → 改车
 // 无尽之路、每日挑战、选关翻页见 tools/ui-test-modes.js
 function defaultFlow(H, out) {
   console.log('== 屏幕高度 ' + H);
@@ -158,43 +185,97 @@ function defaultFlow(H, out) {
   T.tap(T.L().start, '闯关'); T.expect(T.toScene('levels'), '进入选关');
   T.expect(T.S().page === 0 && !!T.L().lv0, '翻到第一章，有第一关');
   T.shot('02-levels');
-  T.tap(T.L().lv0, '第一关'); T.expect(T.toScene('setup'), '进入备车');
-  T.shot('03-setup');
-  T.tap(T.L().tabs.body, '车身'); T.write('山');
-  T.expect(T.S().picks.body === '山', '车身写「山」');
-  T.tap(T.L().tabs.front, '前轮'); T.write('飞');
-  T.expect(T.S().picks.front === '飞', '前轮写「飞」');
-  T.shot('04-setup-written');
-  T.tap(T.L().skills, '技能字表'); T.expect(T.S().overlay === 'skills', '打开技能字表');
-  T.shot('05-skills');
-  T.tap({ x: 10, y: 10, w: 1, h: 1 }); T.expect(!T.S().overlay, '关闭技能字表');
+  T.tap(T.L().lv0, '第一关'); T.expect(T.toScene('setup'), '进入造车');
+  const S = () => T.S();
+  T.expect(!S().picks.rear && !S().picks.body && !S().picks.front && !S().stats.full, '三个零件都空着，不能出发');
+  T.shot('03-setup-empty');
+  T.tap(T.L().go, '出发（没画完）');
+  T.expect(T.scene() === 'setup', '没画完不能出发');
+  // 后轮：一笔画个圈
+  T.expect(S().selected === 'rear', '默认先画后轮');
+  T.stroke(HAND.wheel);
+  T.expect(isStroke(S().picks.rear) && !!S().stats.shapes.rear && S().stats.shapes.rear.closed, '后轮画成一个闭合的圈');
+  // 车身：画到一半截图，再画完
+  T.tap(T.L().tabs.body, '车身');
+  T.expect(S().selected === 'body' && S().pad.role === 'body', '切到车身画板');
+  const half = T.stroke(HAND.cup, { upto: 0.55 });
+  T.expect(!!S().pad.cur && !S().picks.body, '画到一半，零件还没装上');
+  T.shot('04-setup-drawing');
+  half.finish();
+  T.expect(isStroke(S().picks.body) && !S().stats.shapes.body.closed && S().stats.rain > 0, '车身是开口的槽，能接雨');
+  // 前轮：点模板
+  T.tap(T.L().tabs.front, '前轮');
+  const chip = T.L().chips.find(c => c.name === 'circle');
+  T.tap(chip, '圆轮模板');
+  T.expect(S().picks.front === 'circle', '前轮点模板装上圆轮');
+  T.expect(S().stats.full && S().stats.mass > 0 && !!S().stats.float, '三个零件齐了，数据单有质量和浮沉');
+  T.shot('05-setup-complete');
+  // 太短的一笔不要
+  T.stroke([[0, 0], [0.2, 0.1]]);
+  T.expect(S().picks.front === 'circle', '太短的一笔不换零件');
+  // 存图纸、再存一次不重复
+  T.tap(T.L().save, '存图纸');
+  T.expect(T.G.state.designs().length === 1, '存进一张图纸');
+  T.tap(T.L().save, '再存一次');
+  T.expect(T.G.state.designs().length === 1, '同一辆车不重复存');
+  const saved = JSON.stringify(S().picks);
+  // 改一下前轮，再从图纸里选回来
+  T.tap(T.L().chips.find(c => c.name === 'small'), '小圆轮模板');
+  T.expect(S().picks.front === 'small', '前轮换成小圆轮');
+  T.tap(T.L().designs, '图纸'); T.expect(T.toScene('collection'), '进入图纸');
+  T.expect(T.S().items.length === 1, '图纸里有一辆车');
+  T.shot('06-designs');
+  T.tap(T.L().cells[0], '第一张图纸'); T.expect(!!T.S().detail, '打开图纸详情');
+  T.shot('07-design-detail');
+  T.tap(T.S().D.use, '用这辆');
+  T.expect(T.toScene('setup'), '回到造车');
+  T.expect(JSON.stringify(S().picks) === saved, '装上图纸里的车');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '进入比赛');
-  T.step(150); T.shot('06-play');
+  T.step(150); T.shot('08-play');
   const s = () => T.S().session;
-  T.tap(T.L().items.swap, '换字'); T.step(20);
-  T.expect(!!s().swap, '打开换字');
-  T.shot('07-swap-open');
-  T.tap(T.L().stabs.rear, '后轮'); T.write('回');
-  T.expect(s().parts.rear === '回' && s().items.swap === 0, '后轮换成「回」，扣一个换字');
-  T.shot('08-swap-written');
-  T.tap(T.L().cands[1], '第二个候选');
-  T.expect(s().parts.rear !== '回' && s().items.swap === 0, '点候选纠正，不再扣道具');
-  T.step(200); T.expect(!s().swap, '换字 2.5 秒后自动收起');
+  T.expect(!!T.L().items.swap && !!T.L().items.ball && !!T.L().items.jump, '道具：重画、球、弹跳');
+  T.expect(isStroke(s().parts.rear) && s().parts.front === 'circle', '比赛用的是画的车');
+  // 重画后轮
+  T.tap(T.L().items.swap, '重画'); T.step(20);
+  T.expect(!!s().swap && s().swap.role === 'body', '打开重画，默认车身');
+  T.tap(T.L().stabs.rear, '后轮'); T.step(2);
+  T.expect(s().swap.role === 'rear' && T.S().pad.role === 'rear', '换成重画后轮');
+  T.shot('09-swap-open');
+  const h2 = T.stroke(HAND.gear, { upto: 0.6 });
+  T.shot('10-swap-drawing');
+  h2.finish();
+  T.expect(isStroke(s().parts.rear) && s().items.swap === 0 && s().changes === 1, '后轮换成齿轮，扣一个重画');
+  T.step(6); T.shot('11-swap-applied');
+  T.stroke(HAND.wheel.map(q => [q[0] * 0.85, q[1] * 0.85]));
+  T.expect(s().items.swap === 0 && s().changes === 1, '再画一次是纠正，不再扣道具');
+  T.tap(T.L().done, '完成');
+  T.expect(!s().swap, '点完成收起画板');
   T.until(() => s().items.ball > 0, 1500);
   T.expect(s().items.ball > 0, '捡到「球」');
   T.tap(T.L().items.ball, '球'); T.step(40);
   T.expect(s().effect() && s().effect().kind === 'ball', '套上球');
-  T.shot('09-ball');
+  T.shot('12-ball');
   T.until(() => !s().effect(), 600);
-  s().items.skill = 1; T.step(1);
-  T.tap(T.L().items.skill, '技能'); T.step(30);
-  T.expect(s().effect() && s().effect().kind === 'fly', '激活「飞」的飞行');
-  T.shot('10-fly');
+  T.tap(T.L().items.jump, '弹跳'); T.step(10);
+  T.expect(s().gadgets.jump === 0 && s().itemsUsed >= 3, '用掉弹跳');
+  T.until(() => s().gadgets.dash > 0, 2400);
+  T.expect(s().gadgets.dash > 0 && !!T.L().items.dash, '捡到「加力」，多一个按钮');
+  T.expect(T.G.toasts.some(t => t.s.indexOf('加力') >= 0), '提示捡到加力');
+  // 装置一多换成窄按钮
+  for (const k of ['fly', 'float', 'grow']) s().gadgets[k] = 1;
+  T.step(2);
+  T.expect(T.L().compact && Object.keys(T.L().items).length === 7, '七个道具按钮，换成窄按钮');
+  T.shot('13-play-gadgets');
+  T.tap(T.L().tiles.body, '车身卡');
+  T.expect(T.G.toasts.some(t => t.s.indexOf('车身：') === 0), '点部位卡看零件数据');
   T.expect(T.toScene('result', 60 * 150), '到终点进入结算');
-  T.step(60); T.shot('11-result');
-  T.tap(T.L().edit, '改车'); T.expect(T.toScene('setup'), '回到备车');
-  T.expect(T.S().picks.front === '飞' && T.S().picks.body === '山', '备车保留上次的字');
+  T.step(60); T.shot('14-result');
+  T.tap(T.L().save, '结算存图纸');
+  T.expect(T.G.state.designs().length === 2, '跑完的车（换过后轮）存成第二张图纸');
+  T.tap(T.L().edit, '改车'); T.expect(T.toScene('setup'), '回到造车');
+  T.expect(JSON.stringify(S().picks) === saved, '造车保留上次出发的车');
   T.expect((T.store.ccc_progress_v1.stars[0] || 0) > 0, '存了星数');
+  T.expect(!('chars' in T.store.ccc_progress_v1), '存档里没有字');
   return T;
 }
 
@@ -210,4 +291,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { harness, preload, defaultFlow, useTestLevel, TEST_LEVEL };
+module.exports = { harness, preload, defaultFlow, useTestLevel, TEST_LEVEL, HAND, dense };

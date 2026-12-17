@@ -1,12 +1,13 @@
 // 结算：盖在比赛画面上面的“测试报告”（docs/art/ref-result.jpg）。
 // 闯关：通过 / 未通过的章、星数、三颗星各要什么、用时（新纪录）、接雨、车；无尽和每日：距离、最好成绩、新纪录的章。
+// 车那一行画跑完时车上的三个零件（中途重画过会注明），旁边“存图纸”。
 // 下面一个安全黄主按钮 + 一排玻璃按钮；都能分享（转发）。
 const { COLOR, text, hit } = require('../draw.js');
-const { btn, panel, heading, mono, measure, rule, vrule, stamp, stars, starReqs, tag, overlay, drawPart, row, drawToasts, levelTitle } = require('../ui.js');
-const { ROLES } = require('../../core/session.js');
+const { btn, panel, heading, mono, measure, rule, vrule, stamp, stars, starReqs, tag, overlay, carSketch, row, drawToasts, levelTitle } = require('../ui.js');
 const { runOf, again, dateLabel, shareTitle, MODE_NAME } = require('../modes.js');
 
 const SHARE_IMG = 'assets/ui/share.jpg';   // 分享图（tools/make-assets.js 生成），没有就用截屏
+const CAR_ROW = [192 + 84, 202 + 84];       // 车那一行离报告框顶多远：闯关、无尽
 
 module.exports = function createResult(G) {
   let args = null, run = null, newBest = false, prevBest = 0, timeRecord = false, shareImg, anim = null;
@@ -14,7 +15,8 @@ module.exports = function createResult(G) {
     if (shareImg === undefined) shareImg = G.P.exists && G.P.exists(SHARE_IMG) ? SHARE_IMG : null;
     return shareImg || undefined;
   };
-  const title = () => shareTitle(run, args.session.result, args.session.setup);
+  const title = () => shareTitle(run, args.session.result);
+  const where = () => (run.endless ? run.mode : run.def.id || String(run.level));
   const win = () => !!args.session.result.win;
   const hasNext = () => !run.endless && win() && G.state.hasNext(args.level);
 
@@ -33,6 +35,8 @@ module.exports = function createResult(G) {
       Object.assign(L, { retry: r3[0], edit: r3[1], share: r3[2] });
       if (hasNext()) { L.next = main; L.menu = { x: 4, y: top + 4, w: 80, h: 40 }; } else L.menu = main;
     }
+    // 车那一行右边的“存图纸”（车那一行的位置见 drawLevel / drawEndless 里的 carRow）
+    L.save = { x: box.x + box.w - 20 - 84, y: box.y + CAR_ROW[run.endless ? 1 : 0] + 21 - 15, w: 84, h: 30 };
     return L;
   }
 
@@ -67,6 +71,7 @@ module.exports = function createResult(G) {
           timeRecord = G.state.recordTime(a.level, r.time) && had > 0;   // 第一次通过不算“新纪录”
         }
       }
+      G.state.recordDesign(a.session.setup, where(), r);   // 开局的车存过图纸，成绩记在图纸上
       G.audio.setMusic(false);
       G.toasts.length = 0;
       G.P.share(title(), false, imageUrl());   // 右上角菜单转发也带上成绩
@@ -91,9 +96,22 @@ module.exports = function createResult(G) {
       else if (hit(L.retry, x, y)) { G.sfx('tap'); G.go('play', Object.assign(again(run), { picks: args.picks })); }
       else if (hit(L.edit, x, y)) { G.sfx('tap'); G.go('setup', again(run)); }
       else if (hit(L.share, x, y)) { G.sfx('tap'); G.P.share(title(), true, imageUrl()); }
+      else if (hit(L.save, x, y)) { G.sfx('tap'); saveDesign(); }
       else if (hit(L.menu, x, y)) { G.sfx('tap'); if (run.endless) G.go('title'); else G.go('levels', { level: lv }); }
     },
   };
+
+  // 存图纸：存的是跑完时车上的三个零件；没重画过，这一趟的成绩也记上
+  function saveDesign() {
+    const s = args.session, res = G.state.saveDesign(s.parts, where());
+    if (res.full) G.toast('图纸满了（' + G.state.maxDesigns + ' 张），先删掉几张');
+    else if (res.incomplete) G.toast('这辆车存不了');
+    else if (!res.fresh) G.toast('图纸里已经有这辆车：' + res.design.name);
+    else {
+      if (!s.result.changes) G.state.recordDesign(s.setup, where(), s.result);
+      G.toast('存进图纸：' + res.design.name); G.sfx('part');
+    }
+  }
 
   function drawButtons() {
     const L = S.L;
@@ -148,17 +166,20 @@ module.exports = function createResult(G) {
     if (!opt.last) rule(ctx, b.x + 16, b.x + b.w - 16, y + 42, 'rgba(255,255,255,0.1)');
   }
 
-  // 车：三个零件的缩略图
+  // 车：跑完时的车（中途重画过的就是换过以后的样子），右边“存图纸”
   function carRow(b, y) {
-    const { ctx } = G, s = args.session;
+    const { ctx } = G, s = args.session, L = S.L;
+    const saved = !!G.state.designOf(s.parts);
     line(b, y, '车', null, {
       last: true,
-      draw: (x, cy) => ROLES.forEach((role, i) => {
-        const cx = x + 18 + i * 44;
-        panel(ctx, { x: cx - 18, y: cy - 16, w: 36, h: 32 }, { kind: 'slot', r: 4 });
-        drawPart(ctx, s.setup[role], role, cx, cy, 24);
-      }),
+      draw: (x, cy) => {
+        const sb = { x: x - 4, y: cy - 17, w: 92, h: 34 };
+        panel(ctx, sb, { kind: 'slot', r: 4 });
+        carSketch(ctx, s.parts, { x: sb.x + 4, y: sb.y + 3, w: sb.w - 8, h: sb.h - 6 });
+        if (s.result.changes) text(ctx, '重画 ' + s.result.changes + ' 次', sb.x + sb.w + 8, cy, 11, COLOR.sub, 'left');
+      },
     });
+    btn(G, L.save, saved ? '已存' : '存图纸', { icon: saved ? 'check' : 'save', size: 13, disabled: saved });
   }
 
   function drawLevel(b, r, def) {

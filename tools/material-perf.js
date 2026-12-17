@@ -84,16 +84,17 @@ console.log('== 每帧画一辆车');
 }
 
 if (process.argv.includes('--game')) {
-  console.log('== 比赛画面整帧 draw()（ui-test 的测试关，车身「山」、前轮「飞」）');
-  const { harness, useTestLevel, preload } = require('./ui-test.js');
+  console.log('== 比赛画面整帧 draw()（ui-test 的测试关，手画的后轮、槽形车身、齿轮前轮）');
+  const { harness, useTestLevel, preload, HAND } = require('./ui-test.js');
   preload().then(() => {
     const T = harness({ H: 812, out: path.join(os.tmpdir(), 'material-perf-shots') });
     useTestLevel();
     T.toScene('title', 2000);
     T.tap(T.L().start); T.toScene('levels');
     T.tap(T.L().lv0); T.toScene('setup');
-    T.tap(T.L().tabs.body); T.write('山');
-    T.tap(T.L().tabs.front); T.write('飞');
+    T.stroke(HAND.wheel);
+    T.tap(T.L().tabs.body); T.stroke(HAND.cup);
+    T.tap(T.L().tabs.front); T.stroke(HAND.gear);
     T.tap(T.L().go); T.toScene('play');
     const sc = T.S(), draw = sc.draw, times = [];
     sc.draw = function () { const t0 = process.hrtime.bigint(); draw.call(this); times.push(ms(t0)); };

@@ -18,7 +18,7 @@ function newRun(mode, now) {
   return { def: makeEndless(Math.floor(Math.random() * 1e9)), mode: 'endless' };
 }
 
-// 场景参数 → { def, mode, level, key }。key 是存开局字用的（关卡序号或模式名）
+// 场景参数 → { def, mode, level, key }。key 是存上次用的车用的（关卡序号或模式名）
 function runOf(args) {
   if (args.def) {
     const mode = args.mode === 'daily' ? 'daily' : 'endless';
@@ -27,15 +27,15 @@ function runOf(args) {
   return { def: LEVELS[args.level], mode: 'level', level: args.level, key: args.level, endless: false };
 }
 
-// 再进一次同一局用的参数（不带开局的字和比赛）
+// 再进一次同一局用的参数（不带开局的车和比赛）
 const again = run => (run.endless ? { def: run.def, mode: run.mode } : { level: run.level });
 
 const dateLabel = day => +String(day).slice(4, 6) + '月' + +String(day).slice(6) + '日';
 
-// 分享标题：开局三个字 + 成绩；每日挑战带日期
-function shareTitle(run, result, picks) {
-  const T = BRAND.share, chars = picks.rear + picks.body + picks.front;
-  const v = { chars, dist: result.distance, time: result.time.toFixed(1) };
+// 分享标题：成绩 + 关卡；每日挑战带日期（车是画出来的，标题里不写零件）
+function shareTitle(run, result) {
+  const T = BRAND.share;
+  const v = { dist: result.distance, time: result.time.toFixed(1) };
   let tpl;
   if (run.mode === 'daily') { tpl = T.daily || T.endless; v.date = dateLabel(run.def.day || today()); }
   else if (run.endless) tpl = T.endless;

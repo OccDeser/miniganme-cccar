@@ -1,15 +1,17 @@
-// 新手引导、比赛提示、字帖、技能字发现的界面测试（复用 ui-test.js 的 harness）。
+// 新手引导、比赛提示、图纸、旧存档迁移的界面测试（复用 ui-test.js 的 harness）。
 //   node tools/ui-test-tutorial.js              截图放 shots/，812 和 667 两种屏幕高度
 //   node tools/ui-test-tutorial.js shots 667    只跑一种高度
 // 关卡用固定的测试关（加上 teach 字段），关卡怎么改都不影响这里。出错会抛异常，退出码非 0。
 const path = require('path');
-const { harness, useTestLevel, TEST_LEVEL } = require('./ui-test.js');
+const { harness, useTestLevel, TEST_LEVEL, HAND } = require('./ui-test.js');
 
-// 讲道具的测试关：开局带三种道具，前面有水
+const START = { rear: 'circle', body: 'box', front: 'circle' };
+// 讲道具的测试关：开局带重画、球和一个气囊，前面有水
 const ITEMS_LEVEL = {
   name: '测试道具', tip: '界面测试用的关卡', teach: 'items',
-  start: { front: '十', rear: '十', body: '一' },
-  items: { swap: 1, ball: 1, skill: 1 },
+  start: START,
+  items: { swap: 1, ball: 1 },
+  gadgets: { float: 1 },
   targetTime: 60, targetRain: 30, timeLimit: 120,
   segments: [
     { t: 'flat', len: 14 },
@@ -18,10 +20,12 @@ const ITEMS_LEVEL = {
   ],
 };
 
+// 第一关：测试关 + basics 引导，开局装好默认的车；第二关：讲道具的关
 function useLevels() {
   useTestLevel();
   const LEVELS = require('../js/core/levels.js');
   LEVELS[0].teach = 'basics';
+  LEVELS[0].start = Object.assign({}, START);
   const L1 = LEVELS[1];
   for (const k of Object.keys(L1)) if (!['chapter', 'index', 'id'].includes(k)) delete L1[k];
   Object.assign(L1, JSON.parse(JSON.stringify(ITEMS_LEVEL)));
@@ -44,35 +48,37 @@ function tutorialFlow(H, out) {
   console.log('== 屏幕高度 ' + H + '：1-1 新手引导');
   const T = harness({ H, out });
   useLevels();
-  const tut = () => T.S().tut.active;
+  const tut = () => T.S().tut.active, S = () => T.S();
   T.expect(T.toScene('title', 2000), '加载完进入标题');
-  T.expect(!T.G.state.data.chars && Object.keys(T.G.state.data.tut).length === 0, '存档是空的');
-  T.G.go('setup', { level: 0 }); T.expect(T.toScene('setup'), '进入 1-1 备车');
-  T.expect(tut() && tut().name === 'basics' && tut().i === 0, '引导开始：认识三个部位');
-  checkHole(T, [T.L().preview, T.L().tabs.rear, T.L().tabs.front], '第 1 步');
+  T.expect(!('chars' in T.G.state.data) && Object.keys(T.G.state.data.tut).length === 0, '存档是空的');
+  T.G.go('setup', { level: 0 }); T.expect(T.toScene('setup'), '进入 1-1 造车');
+  T.expect(S().picks.rear === 'circle' && S().picks.body === 'box' && S().stats.full, '关卡默认的车已经装好');
+  T.expect(tut() && tut().name === 'basics' && tut().i === 0, '引导开始：三笔造车');
+  checkHole(T, [T.L().stage, T.L().tabs.rear, T.L().tabs.body, T.L().tabs.front], '第 1 步');
   T.shot('t01-intro');
-  T.tap(T.S().tut.ui.ok, '知道了'); T.expect(tut().i === 1, '点「知道了」进入下一步');
-  checkHole(T, T.L().tabs.body, '第 2 步');
-  T.shot('t02-body');
+  T.tap(T.S().tut.ui.ok, '知道了'); T.expect(tut().i === 1, '点「知道了」进入画后轮');
+  checkHole(T, T.L().pad, '第 2 步');
+  T.expect(!!S().tut.ghost() && S().pad.role !== 'body', '后轮画板上有照着画的淡线');
+  T.shot('t02-wheel');
   T.tap(T.L().go, '出发（高亮区外）');
   T.expect(T.scene() === 'setup' && tut().i === 1, '高亮区外的「出发」点了没反应');
-  T.tap(T.L().tabs.rear, '后轮（高亮区外）');
-  T.expect(T.S().selected === 'front', '高亮区外的「后轮」点了没反应');
-  T.tap(T.L().tabs.body, '车身'); T.expect(tut().i === 2 && T.S().selected === 'body', '选中车身，进入写字');
+  const half = T.stroke(HAND.wheel, { upto: 0.5 });
+  T.shot('t02b-wheel-drawing');
+  half.finish();
+  T.expect(Array.isArray(S().picks.rear.pts) && tut().i === 2, '画完后轮，进入选车身');
+  checkHole(T, T.L().tabs.body, '第 3 步');
+  T.tap(T.L().tabs.front, '前轮（高亮区外）');
+  T.expect(S().selected === 'rear', '高亮区外的「前轮」点了没反应');
+  T.tap(T.L().tabs.body, '车身'); T.expect(tut().i === 3 && S().selected === 'body', '选中车身，进入画车身');
   T.step(5);
-  checkHole(T, T.L().pad, '第 3 步');
-  T.shot('t03-write');
-  T.write('口');
-  T.expect(tut().i === 2 && T.S().picks.body === '口', '写成别的字（「口」）：还停在这一步');
-  T.expect(T.S().tut.ui.skip.y + T.S().tut.ui.skip.h <= T.L().cands[0].y, '有了候选字，面板让开候选字');
-  T.shot('t03b-miss');
-  T.write('山');
-  T.expect(T.S().picks.body === '山', '照着写出「山」');
-  T.expect(tut().i === 3, '写出「山」进入下一步');
-  checkHole(T, T.L().preview, '第 4 步');
-  T.shot('t04-rain');
-  T.tap(T.S().tut.ui.ok, '知道了'); T.expect(tut().i === 4, '进入「出发」');
-  checkHole(T, T.L().go, '第 5 步');
+  checkHole(T, T.L().pad, '第 4 步');
+  T.shot('t03-body');
+  T.stroke(HAND.cup);
+  T.expect(Array.isArray(S().picks.body.pts) && tut().i === 4, '画完车身，进入数据单');
+  checkHole(T, T.L().spec, '第 5 步');
+  T.shot('t04-spec');
+  T.tap(T.S().tut.ui.ok, '知道了'); T.expect(tut().i === 5, '进入「出发」');
+  checkHole(T, T.L().go, '第 6 步');
   T.shot('t05-go');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '进入比赛');
   T.expect(T.store.ccc_progress_v1.tut.basics === 1, '存档记下看过 basics 引导');
@@ -84,59 +90,72 @@ function tutorialFlow(H, out) {
   const first = hint().key;
   T.step(20); T.shot('t06-hint-' + first);
   const keys = new Set([first]);
-  T.until(() => { if (hint()) keys.add(hint().key); return keys.has('box') && keys.has('rain') && keys.has('swap'); }, 60 * 40);
-  T.expect(keys.has('box') && keys.has('rain') && keys.has('swap'), '依次提示了道具箱、雨、换字（' + Array.from(keys).join('、') + '）');
+  // 每种提示出现时截一张；球的提示出现时马上用球，提示要收起
+  const want = ['box', 'rain', 'swap', 'ball', 'gadget'];
+  let ballGone = false;
+  T.until(() => {
+    const h = hint();
+    if (h && !keys.has(h.key)) {
+      keys.add(h.key);
+      T.step(20); T.shot('t06-hint-' + h.key);
+      if (h.key === 'ball') { T.tap(T.L().items.ball, '球'); T.step(5); ballGone = !hint() && s().effect() && s().effect().kind === 'ball'; }
+    }
+    return want.every(k => keys.has(k));
+  }, 60 * 60);
+  T.expect(want.every(k => keys.has(k)), '依次提示了道具箱、雨、重画、球、装置（' + Array.from(keys).join('、') + '）');
   const seen = T.store.ccc_progress_v1.tut;
-  T.expect(seen.h_box && seen.h_rain && seen.h_swap, '提示记进存档');
-  T.expect(T.until(() => s().items.ball > 0, 60 * 30), '捡到「球」');
-  T.expect(T.until(() => hint() && hint().key === 'ball', 60 * 3), '捡到以后提示「球」能用了');
-  T.step(15); T.shot('t07-hint-ball');
-  T.tap(T.L().items.ball, '球'); T.step(5);
-  T.expect(!hint(), '用了球，提示收起');
+  T.expect(seen.h_box && seen.h_rain && seen.h_swap && seen.h_ball && seen.h_gadget, '提示记进存档');
+  T.expect(ballGone, '用了球，球的提示收起');
 
-  // 回备车，写一个没给出的技能字：盖章庆祝、技能字表点亮
-  T.G.go('setup', { level: 0 }); T.expect(T.toScene('setup'), '回到备车');
+  // 回造车：引导不再出现，上次的车还在
+  T.G.go('setup', { level: 0 }); T.expect(T.toScene('setup'), '回到造车');
   T.expect(!T.S().tut.active, '看过的引导不再出现');
-  T.tap(T.L().tabs.front, '前轮'); T.write('鹰');
-  T.expect(T.S().picks.front === '鹰', '前轮写「鹰」');
-  T.expect(T.S().tut.cele && T.S().tut.cele.ch === '鹰', '第一次写出技能字「鹰」：庆祝');
-  T.expect(T.G.state.data.chars.indexOf('鹰') >= 0, '「鹰」记进字帖');
-  T.shot('t08-discover');
-  T.step(200);
-  T.expect(!T.S().tut.cele, '庆祝提示自己收起');
-  T.tap(T.L().tabs.rear, '后轮'); T.write('鹰');
-  T.expect(!T.S().tut.cele, '再写一次「鹰」不再庆祝');
-  T.tap(T.L().skills, '技能字表'); T.expect(T.S().overlay === 'skills', '打开技能字表');
-  const fly = T.S().skillTable().find(r => r.k === 'fly').cells;
-  const st = ch => fly.find(c => c.ch === ch).st;
-  T.expect(st('鹰') === 'lit', '技能字表里「鹰」点亮');
-  T.expect(st('飞') === 'shown' && st('鹏') === 'hidden', '没写过的：前两个直接给出，其余是空格');
-  T.shot('t09-skills');
-  T.tap({ x: 10, y: 10, w: 1, h: 1 }); T.expect(!T.S().overlay, '关闭技能字表');
+  T.expect(Array.isArray(S().picks.rear.pts) && Array.isArray(S().picks.body.pts), '上次画的车还在');
+  return T;
+}
 
-  // 字帖
-  T.G.go('collection', { back: 'setup', backArgs: { level: 0 } }); T.expect(T.toScene('collection'), '进入字帖');
-  const cells = () => T.L().cells.map(c => c.ch).join('');
-  T.expect(['山', '十', '鹰'].every(c => cells().indexOf(c) >= 0), '字帖里有写过的字：' + cells());
-  T.shot('t10-collection');
-  T.tap(T.L().cells.find(c => c.ch === '鹰'), '「鹰」');
-  T.expect(T.S().detail && T.S().detail.ch === '鹰' && T.S().detail.k === 'fly', '点「鹰」看大字和技能');
-  T.shot('t11-detail');
-  T.tap({ x: 10, y: 10, w: 1, h: 1 }); T.expect(!T.S().detail, '关闭大字');
-  // 字多了能滑动
-  const glyphs = require('../js/core/glyphs.js');
-  T.G.state.addChars(Array.from({ length: 150 }, (_, i) => glyphs.char(i * 37)));
-  T.G.go('collection', { back: 'setup', backArgs: { level: 0 } }); T.step(30);
-  T.expect(T.S().maxScroll > 0, '字多了可以滑动');
+// 图纸：很多张时能滑；详情里删掉一张（点两下）
+function designsFlow(H, out) {
+  console.log('== 屏幕高度 ' + H + '：图纸');
+  const T = harness({ H, out });
+  useLevels();
+  T.expect(T.toScene('title', 2000), '加载完进入标题');
+  const st = T.G.state;
+  let fresh = 0;
+  for (let i = 0; i < 14; i++) {
+    const k = 0.7 + i * 0.02, wheel = { pts: HAND.wheel.map(q => [+(q[0] * k).toFixed(2), +(q[1] * k).toFixed(2)]) };
+    if (st.saveDesign({ rear: wheel, body: ['box', 'cup', 'hull', 'boat'][i % 4], front: i % 3 ? 'circle' : 'gear' }, '1-1').fresh) fresh++;
+  }
+  T.expect(fresh === 14 && st.designs().length === 14, '存了 14 张图纸');
+  T.expect(st.designs()[0].name === '图纸 14', '新的在前，按编号起名');
+  st.recordDesign(st.designs()[0], '1-1', { win: true, stars: 3, time: 21.46, changes: 0 });
+  st.recordDesign(st.designs()[0], 'endless', { endless: true, distance: 312, changes: 0 });
+  T.expect(st.designs()[0].best['1-1'].stars === 3 && st.designs()[0].best.endless.distance === 312, '成绩记在图纸上');
+  T.expect(!st.recordDesign(st.designs()[1], '1-1', { win: true, stars: 3, time: 20, changes: 1 }), '中途重画过的不记');
+  T.G.go('collection', { back: 'title' }); T.expect(T.toScene('collection'), '从主菜单进图纸');
+  T.shot('d01-designs');
+  T.expect(T.S().maxScroll > 0, '图纸多了可以滑动');
   const a = T.L().area, x = a.x + a.w / 2;
   T.touch('start', x, a.y + a.h - 40, 3);
   for (let i = 1; i <= 10; i++) { T.touch('move', x, a.y + a.h - 40 - i * 30, 3); T.step(1); }
   T.touch('end', x, a.y + a.h - 340, 3);
-  T.expect(T.S().scroll > 250 && !T.S().detail, '往上拖，字帖往下滚（' + T.S().scroll.toFixed(0) + '），没误点开大字');
+  T.expect(T.S().scroll > 250 && !T.S().detail, '往上拖，列表往下滚（' + T.S().scroll.toFixed(0) + '），没误点开详情');
   const s1 = T.S().scroll; T.step(20);
   T.expect(T.S().scroll > s1, '松手后还会再滑一段');
-  T.step(60); T.shot('t12-scrolled');
-  T.tap(T.L().back, '返回'); T.expect(T.toScene('setup'), '返回到进来的地方');
+  T.step(60); T.shot('d02-scrolled');
+  // 回到顶上，点第一张（有成绩的）
+  T.G.go('collection', { back: 'title' }); T.step(30);
+  const first = T.S().items[0];
+  T.tap(T.L().cells[0], '第一张图纸'); T.expect(T.S().detail === first, '打开详情');
+  T.expect(!T.S().D.use, '从主菜单进来没有「用这辆」');
+  T.shot('d03-detail');
+  T.tap(T.S().D.del, '删除'); T.expect(!!T.S().detail, '点一下删除先要确认');
+  T.shot('d04-confirm');
+  T.tap(T.S().D.del, '再点一次删除');
+  T.expect(!T.S().detail && st.designs().length === 13 && st.designs().indexOf(first) < 0, '删掉了这张图纸');
+  T.tap(T.L().cells[0], '第一张图纸'); T.tap({ x: 2, y: 2, w: 1, h: 1 }, '详情外面');
+  T.expect(!T.S().detail, '点详情外面关掉');
+  T.tap(T.L().back, '返回'); T.expect(T.toScene('title'), '返回主菜单');
   return T;
 }
 
@@ -147,33 +166,32 @@ function itemsFlow(H, out) {
   T.expect(T.toScene('title', 2000), '加载完进入标题');
   T.G.state.data.tut.basics = 1;
   T.G.go('setup', { level: 1 }); T.expect(T.toScene('setup'), '进入讲道具的关');
-  T.expect(!T.S().tut.active, '备车页没有引导');
+  T.expect(!T.S().tut.active, '造车页没有引导');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '进入比赛');
   const tut = () => T.S().tut.active, s = () => T.S().session;
   T.expect(T.until(() => tut(), 120) && tut().name === 'items', '比赛开始不久出现道具引导');
   const t0 = s().time; T.step(60);
   T.expect(s().time === t0, '引导时比赛暂停');
-  checkHole(T, ['swap', 'ball', 'skill'].map(k => T.L().items[k]), '道具一览');
+  checkHole(T, ['swap', 'ball', 'float'].map(k => T.L().items[k]), '道具一览');
   T.shot('i01-items');
-  T.tap(T.S().tut.ui.ok, '知道了'); T.expect(tut().i === 1, '进入「换字」');
-  checkHole(T, T.L().items.swap, '换字');
+  T.tap(T.S().tut.ui.ok, '知道了'); T.expect(tut().i === 1, '进入「重画」');
+  checkHole(T, T.L().items.swap, '重画');
   T.shot('i02-swap');
   T.tap(T.L().items.ball, '球（高亮区外）'); T.expect(!s().effect() && s().items.ball === 1, '高亮区外的「球」点了没反应');
-  T.tap(T.L().items.swap, '换字'); T.step(20);
-  T.expect(!!s().swap && tut().i === 2, '打开换字，进入选部位');
+  T.tap(T.L().items.swap, '重画'); T.step(20);
+  T.expect(!!s().swap && tut().i === 2, '打开重画，进入选部位');
   checkHole(T, ['rear', 'body', 'front'].map(r => T.L().stabs[r]), '选部位');
   T.shot('i03-role');
-  T.tap(T.L().stabs.body, '车身'); T.expect(s().swap.role === 'body' && tut().i === 3, '选车身，进入写字');
-  checkHole(T, T.L().pad, '写字');
-  T.shot('i04-write');
-  T.write('口');
-  T.expect(s().parts.body === '口' && s().items.swap === 0 && tut().i === 4, '车身换成「口」，进入纠正');
-  checkHole(T, T.L().cands, '候选纠正');
-  T.shot('i05-cands');
-  T.tap(T.L().cands[1], '第二个候选');
-  T.expect(s().parts.body !== '口' && s().items.swap === 0 && tut().i === 5, '点候选纠正，不再扣道具');
-  checkHole(T, T.L().done, '完成');
-  T.shot('i06-done');
+  T.tap(T.L().stabs.body, '车身'); T.expect(s().swap.role === 'body' && tut().i === 3, '选车身，进入画车身');
+  checkHole(T, T.L().pad, '画车身');
+  T.shot('i04-draw');
+  T.stroke(HAND.hull);
+  T.expect(Array.isArray(s().parts.body.pts) && s().items.swap === 0 && tut().i === 4, '车身换成船身，进入再画一次 / 完成');
+  checkHole(T, [T.L().pad, T.L().done], '再画 / 完成');
+  T.shot('i05-again');
+  const before = s().parts.body;
+  T.stroke(HAND.cup);
+  T.expect(s().parts.body !== before && s().items.swap === 0 && s().changes === 1 && tut().i === 4, '再画一次：换成槽，不再扣道具');
   T.tap(T.L().done, '完成');
   T.expect(!s().swap && !tut(), '点「完成」，引导结束');
   const seen = T.store.ccc_progress_v1.tut;
@@ -183,9 +201,14 @@ function itemsFlow(H, out) {
   T.expect(T.until(() => T.S().tut.hint && T.S().tut.hint.key === 'water', 60 * 20), '第一次遇到水：提示');
   T.step(20); T.shot('i07-hint-water');
   T.expect(!!T.store.ccc_progress_v1.tut.h_water, '水的提示记进存档');
+  // 气囊
+  T.until(() => s().canUseGadget('float'), 60 * 5);
+  T.tap(T.L().items.float, '气囊'); T.step(10);
+  T.expect(s().gadgets.float === 0 && s().effect() && s().effect().kind === 'float', '用上气囊');
+  T.step(20); T.shot('i08-float');
 
   // 再进一次同一关：引导不再出现
-  T.G.go('play', { level: 1, picks: { front: '十', rear: '十', body: '一' } }); T.toScene('play');
+  T.G.go('play', { level: 1, picks: START }); T.toScene('play');
   T.step(120);
   T.expect(!tut(), '看过的道具引导不再出现');
   return T;
@@ -201,7 +224,35 @@ function skipFlow(H, out) {
   T.tap(T.S().tut.ui.ok, '知道了');
   T.tap(T.S().tut.ui.skip, '跳过引导');
   T.expect(!T.S().tut.active && T.store.ccc_progress_v1.tut.basics === 1, '跳过后引导结束，记进存档');
-  T.tap(T.L().tabs.rear, '后轮'); T.expect(T.S().selected === 'rear', '跳过后正常操作');
+  T.tap(T.L().tabs.front, '前轮'); T.expect(T.S().selected === 'front', '跳过后正常操作');
+  return T;
+}
+
+// 旧存档（写字的玩法）：去掉字，星数、用时、成绩、设置留着，引导从头看
+function migrateFlow(H, out) {
+  console.log('== 屏幕高度 ' + H + '：旧存档迁移');
+  const old = {
+    stars: [3, 2], times: [24.1, 31.5], chars: '十一山飞鹰口',
+    picks: [{ front: '飞', rear: '十', body: '山' }, { front: '十', rear: '十', body: 'box' }],
+    mpicks: { endless: { front: '鹰', rear: '十', body: '舟' } },
+    best: { endless: 230, daily: { day: 20261217, distance: 120 } },
+    tut: { basics: 1, items: 1, h_box: 1 },
+    settings: { sound: false, music: true, vibrate: false },
+  };
+  const T = harness({ H, out, store: { ccc_progress_v1: old } });
+  useLevels();
+  T.expect(T.toScene('title', 2000), '加载完进入标题');
+  const d = T.G.state.data, saved = T.store.ccc_progress_v1;
+  T.expect(d.v === 2 && !('chars' in d) && !('chars' in saved), '迁移到 v2，去掉写过的字（也存回去了）');
+  T.expect(d.stars[0] === 3 && d.stars[1] === 2 && d.times[0] === 24.1 && d.best.endless === 230, '星数、用时、成绩留着');
+  T.expect(!d.settings.sound && !d.settings.vibrate, '设置留着');
+  T.expect(d.picks[0] === null && d.picks[1] && d.picks[1].body === 'box' && !d.picks[1].front && !d.mpicks.endless, '开局的车只留零件');
+  T.expect(Object.keys(d.tut).length === 0, '引导从头再看');
+  T.expect(Array.isArray(d.designs) && d.designs.length === 0, '图纸是空的');
+  T.G.go('setup', { level: 0 }); T.expect(T.toScene('setup'), '进入造车');
+  T.expect(T.S().picks.rear === 'circle' && T.S().picks.body === 'box' && T.S().stats.full, '车是关卡默认的');
+  T.G.go('setup', { level: 1 }); T.toScene('setup');
+  T.expect(T.S().picks.body === 'box' && T.S().picks.front === 'circle', '第二关：留下的车身 + 默认的轮子');
   return T;
 }
 
@@ -209,7 +260,7 @@ if (require.main === module) {
   const out = process.argv[2] || 'shots';
   const hs = process.argv[3] ? [+process.argv[3]] : [812, 667];
   try {
-    for (const h of hs) { tutorialFlow(h, out); itemsFlow(h, out); skipFlow(h, out); }
+    for (const h of hs) { tutorialFlow(h, out); designsFlow(h, out); itemsFlow(h, out); skipFlow(h, out); migrateFlow(h, out); }
     console.log('全部通过，截图在 ' + path.resolve(out));
   } catch (e) {
     console.error(e.stack || e);
@@ -217,4 +268,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { tutorialFlow, itemsFlow, skipFlow, ITEMS_LEVEL, TEST_LEVEL };
+module.exports = { tutorialFlow, designsFlow, itemsFlow, skipFlow, migrateFlow, ITEMS_LEVEL, TEST_LEVEL };

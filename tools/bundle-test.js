@@ -3,7 +3,7 @@
 //   npx tsx tools/bundle-test.js --no-build    直接测现有的 game.js
 // 测什么：
 //   1. 跑 120 帧（加载 → 标题页）不抛异常，每帧都接着调 requestAnimationFrame，屏幕上画出了东西
-//   2. 再点「闯关」、第一关、（跳过新手引导）、「出发」，每点一下画面都换了（选关、备车、比赛），比赛里跑 5 秒物理不出错
+//   2. 再点「闯关」、第一关、（跳过新手引导）、「出发」，每点一下画面都换了（选关、造车、比赛），比赛里跑 5 秒物理不出错
 // 按钮的位置用 tools/ui-test.js 的 harness 从源码版的游戏里量（同样的屏幕尺寸，布局一样）。
 // 假的 wx 也借 harness 的（图片、字体、文件系统），只把屏幕画布、触摸、存档换成这里自己的。出错会抛异常，退出码非 0。
 const fs = require('fs');
@@ -109,7 +109,7 @@ async function main() {
 
     tap(rLv0); step(120);
     const setup = pixels();
-    check(diff(levels, setup) > 0.05, '点第一关，画面换了（备车）');
+    check(diff(levels, setup) > 0.05, '点第一关，画面换了（造车）');
     fs.writeFileSync(path.join(out, 'bundle-03-setup.png'), screen.toBuffer('image/png'));
     if (rSkip) { tap(rSkip); step(30); }
     tap(rGo); step(300);
