@@ -1,71 +1,52 @@
 {
- "version": 1,
- "regen": "node tools/make-assets.js world（画法和这份清单都在 tools/assets/world.js）",
+ "version": 2,
+ "regen": "node tools/make-assets.js world（画法和这份清单都在 tools/assets/world.js；原图的提示词在 tools/assets/world-src/prompts.js）",
  "units": "世界单位米，y 向上；屏幕像素指逻辑像素，k0 = 屏宽 / 10 像素每米",
  "layout": {
-  "pxPerMeter": "k0 = 屏幕宽 / 10（375 宽的屏是 37.5）",
-  "horizon": "比赛画面高度的 62% 处（镜头跟着的车身就在这条线上）",
+  "pxPerMeter": "k0 = 屏幕宽 / 10（375 宽的屏是 37.5）；世界里的贴图按 ppm（贴图像素每米）× k 缩放，远景按 res（贴图像素每逻辑像素）画，不随 k 缩放",
+  "horizon": "比赛画面高度的 62% 处（镜头跟着的车身就在这条线上，地面一般在它下面 30 像素左右）",
   "layers": {
-   "far": {
-    "scale": 2,
-    "parallaxX": 0.06,
-    "parallaxY": 0.05,
-    "bottom": 46,
-    "note": "贴图放大 2 倍画（1024×256 屏幕像素）"
-   },
-   "mist1": {
-    "scale": 1,
-    "parallaxX": 0.1,
-    "parallaxY": 0.08,
-    "bottom": 14,
-    "alpha": 0.55,
-    "driftX": -6,
-    "note": "远山和中景之间的雾带，随时间往左飘"
+   "sky": {
+    "parallaxX": 0.03,
+    "parallaxY": 0.04,
+    "bottom": 56,
+    "note": "天空连远山，不透明；图的上沿以上用 themes.*.skyTop 补满"
    },
    "mid": {
-    "scale": 1,
-    "parallaxX": 0.18,
-    "parallaxY": 0.15,
-    "bottom": 40
-   },
-   "mist2": {
-    "scale": 1,
-    "parallaxX": 0.3,
-    "parallaxY": 0.25,
-    "bottom": 34,
-    "alpha": 0.6,
-    "driftX": -10
+    "parallaxX": 0.12,
+    "parallaxY": 0.1,
+    "bottom": -6,
+    "note": "中景条带（机库、远处灯塔），横向平铺"
    },
    "near": {
-    "scale": 1,
-    "parallaxX": 0.42,
-    "parallaxY": 0.35,
-    "bottom": 52
+    "parallaxX": 0.3,
+    "parallaxY": 0.26,
+    "bottom": -10,
+    "cell": 230,
+    "note": "近景：物体按格子摆（见 nearRule），围栏条带横向平铺"
    }
   },
-  "layerRule": "层的底边屏幕 y = horizon + bottom + 镜头世界 y × k0 × parallaxY；横向偏移 = -镜头世界 x × k0 × parallaxX（对贴图宽取模，横向平铺）。每层下面接着铺满“雾”：纸色 fog、不透明度 = 该层 fogAlpha，一直铺到画面底，这样层的下边看不出接缝。",
+  "layerRule": "层的底边屏幕 y = horizon + bottom + 镜头世界 y × k0 × parallaxY；横向偏移 = -镜头世界 x × k0 × parallaxX（对贴图宽取模，横向平铺）。贴图按 res 缩成逻辑像素画。近景层的底边往下到画面底用 themes.*.apron 的竖直渐变铺满（远处的场坪），地面画在它上面。",
+  "nearRule": "近景层坐标 u = 屏幕 x - 画面左边 + 镜头世界 x × k0 × parallaxX；每 cell 逻辑像素一格，格子 i 用 h(i, n) 选：n=0 按 themes.*.near 的权重选一样（空字符串是空格子），n=1 位置 u = (i + 0.1 + 0.5 × h) × cell（物体的底边中点），n=2 大小 0.9 + 0.2 × h。第 0 格固定是控制塔、第 1 格固定是泛光灯塔（开局第一眼）。先画物体，再画围栏 fence（同一层，横向平铺，不透明度 themes.*.fence）。有光晕的贴图四周多出 pad 逻辑像素。",
   "order": [
-   "sky 天空渐变",
-   "sun 太阳",
-   "birds 飞鸟",
-   "far + 雾",
-   "mist1",
-   "mid + 雾",
-   "mist2",
-   "near + 雾",
-   "rain clouds 雨区乌云",
-   "rain curtain 雨幕",
-   "ground 地面（底色 → ground 纹理 → wash 条带 → 坑里的土壁 → edge 墨线 → 苔点）",
-   "deco 背后的装饰",
-   "stele/gate 起点终点",
-   "pickups 道具匣",
+   "sky 天空和远山",
+   "mid 中景",
+   "near 近景物体 → fence 围栏",
+   "apron 远处场坪（渐变）",
+   "ground 地面（混凝土 → 主题明暗渐变 → 坑和水池的后壁 → 台阶块 → 顶边亮线和路面标线 → 坑沿、台阶的黄黑警示条）",
+   "gantry 雨区的喷淋龙门架",
+   "deco 装饰（锥桶、水马、警示牌、距离牌……）",
+   "start/finish 起点终点龙门",
+   "pickups 道具箱",
+   "props 关卡机关（js/game/props-view.js，程序绘制，颜色按 themes.*.grade 调）",
+   "sediment 池底沉积物",
+   "dims 尺寸标注",
    "fx back 尘土",
    "car 车",
-   "water 水（盖在车上）",
-   "fx front 水花墨点",
-   "rain 雨丝",
-   "foreground grass 前景草",
-   "paper 宣纸纹理（全画面，很淡）"
+   "water 水（盖在车上，半透明）：有粒子水（session.fluid）就画粒子（js/game/water-view.js，颜色用 themes.*.water），没有就画水池多边形",
+   "fx front 水花水滴",
+   "rain 喷淋雨丝和溅起的水（粒子水时雨也是粒子，不画这层）",
+   "flash 闪电（第四章）"
   ]
  },
  "chapterTheme": [
@@ -84,1269 +65,1028 @@
   ],
   "every": 400,
   "blend": 30,
-  "note": "无尽和每日：按车跑过的距离每 400 米换一个主题，交界处 30 米内两套远景按距离交叉淡入"
+  "note": "无尽和每日：按车跑过的距离每 400 米换一个主题，交界前 30 米里下一套远景和地面明暗按距离淡入"
  },
  "themes": {
   "c1": {
-   "name": "春山淡墨",
+   "name": "黎明 · 基础测试区",
    "chapters": [
     0
    ],
    "seed": 11,
-   "sky": [
-    [
-     0,
-     "#e7ddc6"
-    ],
-    [
-     0.55,
-     "#f0e8d6"
-    ],
-    [
-     1,
-     "#f4eee0"
-    ]
+   "apron": [
+    "#323c4d",
+    "#161b24"
    ],
-   "fog": "#f2ecdc",
-   "sun": {
-    "x": 0.78,
-    "y": -150,
-    "r": 17,
-    "alpha": 0.85
-   },
-   "birds": 3,
    "ground": {
-    "fill": "#e6dbbf",
-    "tex": 0.9,
-    "wash": "rgba(72,84,70,1)",
-    "line": "#1f1d1a",
-    "moss": "#2a2f26"
+    "shade": [
+     [
+      0,
+      "rgba(150,172,210,0.08)"
+     ],
+     [
+      0.3,
+      "rgba(18,26,44,0.22)"
+     ],
+     [
+      1,
+      "rgba(6,9,18,0.72)"
+     ]
+    ],
+    "rim": "rgba(226,234,248,0.92)",
+    "top": "rgba(196,206,224,0.30)",
+    "mark": "rgba(238,240,236,0.5)",
+    "back": "rgba(8,12,22,0.5)"
    },
    "water": {
-    "top": "rgba(150,176,178,0.5)",
-    "bottom": "rgba(70,96,104,0.62)",
-    "line": "rgba(250,250,244,0.85)"
+    "top": "rgba(92,156,176,0.30)",
+    "bottom": "rgba(10,36,50,0.84)",
+    "line": "rgba(226,242,248,0.95)",
+    "glint": "rgba(255,214,170,0.55)"
    },
-   "deco": [
+   "fence": 0.92,
+   "rain": "rgba(214,228,244,0.5)",
+   "splash": "rgba(230,240,250,0.8)",
+   "dim": "rgba(255,255,255,0.92)",
+   "near": [
     [
-     "grass",
-     4
-    ],
-    [
-     "flowers",
-     2
-    ],
-    [
-     "tree",
-     2
-    ],
-    [
-     "blossom",
-     2
-    ],
-    [
-     "willow",
+     "tower",
      1
     ],
     [
-     "pine2",
+     "flood",
+     2
+    ],
+    [
+     "sock",
      1
     ],
     [
-     "rock",
-     1.5
+     "boxes",
+     1.4
     ],
     [
-     "rock3",
-     1.5
+     "hut",
+     1
+    ],
+    [
+     "cabin",
+     1
+    ],
+    [
+     "",
+     1.6
     ]
    ],
-   "density": 0.55,
-   "ambient": {
-    "kind": "petal",
-    "count": 10,
-    "note": "桃花瓣从右上往左下飘"
-   }
+   "deco": [
+    [
+     "cone",
+     3
+    ],
+    [
+     "barricade",
+     1.5
+    ],
+    [
+     "tires",
+     1.5
+    ],
+    [
+     "drums",
+     1
+    ],
+    [
+     "sign",
+     1
+    ]
+   ],
+   "density": 0.32,
+   "grade": {
+    "mul": [
+     0.8,
+     0.84,
+     0.96
+    ],
+    "mix": [
+     60,
+     76,
+     108
+    ],
+    "mixAmt": 0.1,
+    "keep": 0.86
+   },
+   "glow": null,
+   "skyTop": "#3f567a",
+   "haze": "#495c7b"
   },
   "c2": {
-   "name": "江河烟雨",
+   "name": "阴天 · 涉水测试池",
    "chapters": [
     1
    ],
    "seed": 23,
-   "sky": [
-    [
-     0,
-     "#d5d9d5"
-    ],
-    [
-     0.55,
-     "#e3e4de"
-    ],
-    [
-     1,
-     "#ebeae2"
-    ]
+   "apron": [
+    "#454b53",
+    "#1f2328"
    ],
-   "fog": "#ebeae2",
-   "sun": {
-    "x": 0.7,
-    "y": -160,
-    "r": 20,
-    "alpha": 0.28
-   },
-   "birds": 2,
    "ground": {
-    "fill": "#dcd9c9",
-    "tex": 0.9,
-    "wash": "rgba(60,76,78,1)",
-    "line": "#1d2022",
-    "moss": "#263030"
+    "shade": [
+     [
+      0,
+      "rgba(200,206,212,0.06)"
+     ],
+     [
+      0.3,
+      "rgba(30,34,40,0.2)"
+     ],
+     [
+      1,
+      "rgba(10,12,16,0.66)"
+     ]
+    ],
+    "rim": "rgba(232,236,240,0.85)",
+    "top": "rgba(210,214,220,0.26)",
+    "mark": "rgba(240,240,236,0.45)",
+    "back": "rgba(12,14,18,0.45)"
    },
    "water": {
-    "top": "rgba(140,166,170,0.52)",
-    "bottom": "rgba(60,84,92,0.66)",
-    "line": "rgba(245,248,246,0.85)"
+    "top": "rgba(110,150,150,0.32)",
+    "bottom": "rgba(16,40,44,0.84)",
+    "line": "rgba(236,244,244,0.92)",
+    "glint": "rgba(240,246,248,0.45)"
    },
+   "fence": 0.86,
+   "rain": "rgba(220,228,236,0.5)",
+   "splash": "rgba(236,242,246,0.8)",
+   "dim": "rgba(255,255,255,0.92)",
+   "near": [
+    [
+     "tower",
+     0.8
+    ],
+    [
+     "flood",
+     1.5
+    ],
+    [
+     "sock",
+     1
+    ],
+    [
+     "boxes",
+     1.5
+    ],
+    [
+     "hut",
+     1.2
+    ],
+    [
+     "cabin",
+     1.2
+    ],
+    [
+     "",
+     1.6
+    ]
+   ],
    "deco": [
     [
-     "reeds",
-     3
-    ],
-    [
-     "grass",
-     3
-    ],
-    [
-     "willow",
+     "wade",
      2
     ],
     [
-     "bamboo",
-     1.5
+     "barrier",
+     2.5
     ],
     [
-     "rock",
-     1.5
+     "cone",
+     2
     ],
     [
-     "rock3",
+     "drums",
      1
     ]
    ],
-   "density": 0.5,
-   "ambient": {
-    "kind": "mist",
-    "count": 2,
-    "note": "多一条更低的雾带，飘得快一点"
-   }
+   "density": 0.3,
+   "grade": {
+    "mul": [
+     0.9,
+     0.92,
+     0.95
+    ],
+    "mix": [
+     140,
+     146,
+     152
+    ],
+    "mixAmt": 0.1,
+    "keep": 0.9
+   },
+   "glow": null,
+   "skyTop": "#717e8d",
+   "haze": "#697d92"
   },
   "c3": {
-   "name": "峡谷赭石",
+   "name": "黄昏 · 障碍测试区",
    "chapters": [
     2
    ],
    "seed": 37,
-   "sky": [
-    [
-     0,
-     "#e8d4b0"
-    ],
-    [
-     0.55,
-     "#efe1c6"
-    ],
-    [
-     1,
-     "#f2e7d0"
-    ]
+   "apron": [
+    "#3a3036",
+    "#181316"
    ],
-   "fog": "#f1e6cf",
-   "sun": {
-    "x": 0.8,
-    "y": -130,
-    "r": 24,
-    "alpha": 0.6
-   },
-   "birds": 2,
    "ground": {
-    "fill": "#e2cba2",
-    "tex": 1,
-    "wash": "rgba(96,62,40,1)",
-    "line": "#221a15",
-    "moss": "#3a2a1e"
+    "shade": [
+     [
+      0,
+      "rgba(255,170,110,0.10)"
+     ],
+     [
+      0.3,
+      "rgba(40,22,26,0.24)"
+     ],
+     [
+      1,
+      "rgba(12,7,10,0.74)"
+     ]
+    ],
+    "rim": "rgba(255,222,182,0.92)",
+    "top": "rgba(240,190,150,0.26)",
+    "mark": "rgba(250,236,220,0.5)",
+    "back": "rgba(14,8,12,0.52)"
    },
    "water": {
-    "top": "rgba(150,160,150,0.5)",
-    "bottom": "rgba(84,90,80,0.64)",
-    "line": "rgba(250,244,230,0.85)"
+    "top": "rgba(120,130,150,0.32)",
+    "bottom": "rgba(22,24,40,0.84)",
+    "line": "rgba(255,232,206,0.95)",
+    "glint": "rgba(255,184,120,0.7)"
    },
+   "fence": 0.94,
+   "rain": "rgba(250,226,200,0.5)",
+   "splash": "rgba(255,236,214,0.8)",
+   "dim": "rgba(255,255,255,0.92)",
+   "near": [
+    [
+     "tower",
+     1
+    ],
+    [
+     "flood",
+     2
+    ],
+    [
+     "sock",
+     1.2
+    ],
+    [
+     "boxes",
+     1.5
+    ],
+    [
+     "hut",
+     1
+    ],
+    [
+     "cabin",
+     0.8
+    ],
+    [
+     "",
+     1.4
+    ]
+   ],
    "deco": [
     [
-     "rock",
-     3
+     "barricade",
+     2.5
     ],
     [
-     "rock2",
+     "tires",
      2
     ],
     [
-     "rock3",
-     3
-    ],
-    [
-     "pine",
-     1.5
-    ],
-    [
-     "pine2",
-     1.5
-    ],
-    [
-     "grass2",
+     "cone",
      2
     ],
     [
-     "bare",
+     "sign",
+     1.5
+    ],
+    [
+     "drums",
      1
     ]
    ],
-   "density": 0.5,
-   "ambient": {
-    "kind": "birds",
-    "count": 2,
-    "note": "两只鹰在远处慢慢盘旋"
-   }
+   "density": 0.36,
+   "grade": {
+    "mul": [
+     0.86,
+     0.72,
+     0.68
+    ],
+    "mix": [
+     70,
+     44,
+     52
+    ],
+    "mixAmt": 0.12,
+    "keep": 0.86
+   },
+   "glow": {
+    "color": [
+     255,
+     236,
+     214
+    ],
+    "thr": 0.8,
+    "radius": 7,
+    "strength": 1.2
+   },
+   "skyTop": "#4b5e87",
+   "haze": "#516085"
   },
   "c4": {
-   "name": "风雨暮色",
+   "name": "夜间 · 全天候测试场",
    "chapters": [
     3
    ],
    "seed": 41,
-   "sky": [
-    [
-     0,
-     "#8f8f8c"
-    ],
-    [
-     0.45,
-     "#c9bfae"
-    ],
-    [
-     1,
-     "#ead7b8"
-    ]
+   "apron": [
+    "#121a28",
+    "#05070c"
    ],
-   "fog": "#e9dcc4",
-   "sun": {
-    "x": 0.74,
-    "y": -60,
-    "r": 22,
-    "alpha": 0.9,
-    "behindFar": true
-   },
-   "birds": 0,
    "ground": {
-    "fill": "#d3c8b2",
-    "tex": 1,
-    "wash": "rgba(40,44,48,1)",
-    "line": "#141618",
-    "moss": "#1d2022"
+    "shade": [
+     [
+      0,
+      "rgba(24,36,64,0.34)"
+     ],
+     [
+      0.3,
+      "rgba(6,10,22,0.52)"
+     ],
+     [
+      1,
+      "rgba(2,3,8,0.86)"
+     ]
+    ],
+    "rim": "rgba(206,226,255,0.95)",
+    "top": "rgba(150,180,220,0.24)",
+    "mark": "rgba(220,232,250,0.5)",
+    "back": "rgba(2,4,10,0.6)"
    },
    "water": {
-    "top": "rgba(120,136,140,0.55)",
-    "bottom": "rgba(46,58,66,0.7)",
-    "line": "rgba(240,236,226,0.8)"
+    "top": "rgba(70,120,160,0.34)",
+    "bottom": "rgba(4,14,26,0.88)",
+    "line": "rgba(214,234,255,0.95)",
+    "glint": "rgba(214,234,255,0.6)"
    },
-   "deco": [
+   "fence": 0.8,
+   "rain": "rgba(200,222,255,0.55)",
+   "splash": "rgba(220,236,255,0.85)",
+   "dim": "rgba(255,255,255,0.95)",
+   "near": [
     [
-     "bare-wind",
-     2
+     "tower",
+     1
     ],
     [
-     "bamboo",
-     2
+     "flood",
+     2.6
     ],
     [
-     "grass2",
-     3
+     "sock",
+     0.8
     ],
     [
-     "rock",
-     1.5
+     "boxes",
+     1.2
     ],
     [
-     "rock3",
-     1.5
+     "hut",
+     1
+    ],
+    [
+     "cabin",
+     1
+    ],
+    [
+     "",
+     1.2
     ]
    ],
-   "density": 0.5,
-   "clouds": true,
-   "ambient": {
-    "kind": "leaf",
-    "count": 8,
-    "note": "墨色落叶被风往左吹，偶尔一道闪电（全画面纸色 0.2 闪 0.12 秒）"
-   }
+   "deco": [
+    [
+     "cone",
+     2
+    ],
+    [
+     "barricade",
+     1.5
+    ],
+    [
+     "barrier",
+     1.5
+    ],
+    [
+     "wade",
+     1
+    ],
+    [
+     "tires",
+     1
+    ],
+    [
+     "drums",
+     1
+    ],
+    [
+     "sign",
+     1
+    ]
+   ],
+   "density": 0.34,
+   "grade": {
+    "mul": [
+     0.5,
+     0.56,
+     0.72
+    ],
+    "mix": [
+     8,
+     14,
+     30
+    ],
+    "mixAmt": 0.12,
+    "keep": 0.8
+   },
+   "glow": {
+    "color": [
+     226,
+     236,
+     255
+    ],
+    "thr": 0.78,
+    "radius": 9,
+    "strength": 1.6
+   },
+   "flash": {
+    "every": [
+     6,
+     9
+    ],
+    "dur": 0.12,
+    "color": "rgba(200,220,255,0.12)",
+    "note": "远处偶尔一道闪电，全画面闪一下"
+   },
+   "skyTop": "#0a1724",
+   "haze": "#1b2b3e"
   }
  },
  "deco": {
-  "cell": 2.6,
-  "hash": "h(i, n) = fract(sin(i × 127.1 + theme.seed × 311.7 + n × 74.7) × 43758.5453)，i = floor(x / cell)；n 区分用途：0 有没有、1 选哪种、2 在格子里的位置、3 大小、4 是否镜像",
-  "rule": "格子 i 里：h(i,0) < theme.density 才放；种类按 theme.deco 的权重用 h(i,1) 选；x = (i + 0.15 + 0.7 × h(i,2)) × cell；缩放 0.8 + 0.4 × h(i,3)；h(i,4) < 0.5 左右镜像。底边 y = 贴图宽度范围内三个点的地面高度取最小，再往下沉 0.08 米。",
+  "cell": 5,
+  "hash": "h(i, n) = fract(sin(i × 127.1 + theme.seed × 311.7 + n × 74.7) × 43758.5453)；n 区分用途",
+  "rule": "格子 i 里：h(i,0) < theme.density 才放；种类按 theme.deco 的权重用 h(i,1) 选；x = (i + 0.2 + 0.6 × h(i,2)) × cell；缩放 0.9 + 0.2 × h(i,3)；底边贴地面（贴图宽度范围内取最低的地面）往下沉 0.04 米。装饰在 cN-props 图集里，按 ppm 缩放。",
   "avoid": [
-   "水池 [x0 - 0.6, x1 + 0.6]（芦苇例外：只放在水池两岸 1.2 米以内）",
-   "坑和台阶（terrain.features 里 type 为 pit、steps 的段）",
-   "贴图宽度内地面高差超过 0.35 米的斜坡",
+   "水池 [x0 - 1, x1 + 1]",
+   "坑和台阶前后 0.6 米",
+   "贴图宽度内高差超过 0.25 米的斜坡",
    "道具箱前后 1.5 米",
-   "起点石碑 x < 1",
-   "终点牌坊 [finishX - 3, finishX + 3]"
+   "起点 x < 6",
+   "终点 [finishX - 4, finishX + 4]",
+   "雨区 [x0 - 1, x1 + 1]（龙门架的腿）"
   ],
-  "pools": "每个水池两岸各放 1–2 丛芦苇（reeds），x = x0 + 0.3 和 x1 - 0.3，画在水的后面，水面盖住根部",
-  "foreground": "前景小草：格子 3.7 米，h < 0.3 时放一丛 grass2（缩放 0.6），画在车前面，不透明度 0.85；同样避开水池和坑",
-  "start": "stele：底边中点放在 x = -1.2 的地面上，按 ppm 缩放",
-  "finish": "gate：底边中点放在 finishX 的地面上，车从门下穿过（画在车后面）",
-  "pickups": "box-<道具>：中心在 (p.x, p.y)，上下浮动 sin(t×3 + x) × 0.12 米，左右摇 sin(t×2 + x) × 0.12 弧度；下面地上一块淡墨影子"
+  "fixed": "每个水池左岸 x0 - 1.4 放一块涉水警示牌 wade；每 50 米一块距离牌 board（被上面那些挡住就往后挪，挪 6 米还不行就不放），牌上运行时用数字字体写“50 m”",
+  "start": "起点龙门 start：底边中点在 x = 2.4 的地面上（车从 x = 3 出发，开局就在门下）",
+  "finish": "终点龙门 finish：底边中点在 finishX 的地面上，车从门下穿过（画在车后面）",
+  "pickups": "box-<道具>：中心在 (p.x, p.y)，上下浮动 sin(t×3 + x) × 0.1 米，不摇摆；正下方地面（或水面）一块淡影子",
+  "gantry": "雨区 [x0, x1]：横梁底（喷嘴口）在区里最高的地面 + 4.2 米，横梁从 x0 - 0.25 铺到 x1 + 0.25；两头各一条腿立到地面（在水里就立到池底），区长超过 18 米时每隔约 12 米加一条腿（水里不加）。雨丝只画在喷嘴口以下。"
+ },
+ "dims": {
+  "note": "障碍旁的白色细线尺寸标注（工程图样式），运行时画：只标镜头里车前方 9 米以内、车后 2 米以内的障碍，车开到跟前就淡掉，不挡车",
+  "pit": "坑宽：坑底下面 0.35 米一道横线，两端短竖线，从坑口两边引出线下来，数字在线下面居中；坑深：坑右边外 0.45 米一道竖线（坑口到坑底），坑底引一条线过去，数字在线右边",
+  "steps": "台阶高：第一级台阶立面往里 0.35 米、画在台阶块上的一道竖线（从下面的地面到台阶顶），数字在线右边",
+  "water": "水深：水池右岸外 0.45 米一道竖线（水面到池底），水面和池底各引一条线过去，数字在线右边",
+  "style": "线宽 1 逻辑像素，端点短线 6 像素，颜色 themes.*.dim，引出线半透明；数字用数字字体（draw.font(max(10, 0.32 × k0), true, \"mono\")），带一层深色投影，格式 \"2.4 m\"（两位小数去掉末尾的 0）"
  },
  "textures": {
-  "c1-far": {
-   "file": "assets/world/c1-far.png",
+  "c1-sky": {
+   "file": "assets/world/c1-sky.jpg",
    "size": [
-    512,
-    128
+    670,
+    550
    ],
-   "bytes": 12695,
+   "bytes": 24748,
    "kind": "layer",
    "theme": "c1",
-   "use": "春山淡墨 · 远山",
-   "tileX": true,
-   "scale": 2,
-   "parallax": [
-    0.06,
-    0.05
+   "use": "黎明 · 基础测试区 · 天空和远山（不透明，横向无缝）",
+   "res": 1.25,
+   "tileX": true
+  },
+  "c1-tower": {
+   "file": "assets/world/c1-tower.png",
+   "size": [
+    108,
+    300
    ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 46
-   },
-   "fogBelow": {
-    "color": "#f2ecdc",
-    "alpha": 0.55
-   }
+   "bytes": 15934,
+   "kind": "near",
+   "theme": "c1",
+   "res": 1.5,
+   "pad": 0,
+   "use": "黎明 · 基础测试区 · 近景 控制塔"
+  },
+  "c1-flood": {
+   "file": "assets/world/c1-flood.png",
+   "size": [
+    66,
+    348
+   ],
+   "bytes": 10543,
+   "kind": "near",
+   "theme": "c1",
+   "res": 1.5,
+   "pad": 0,
+   "use": "黎明 · 基础测试区 · 近景 泛光灯塔"
+  },
+  "c1-sock": {
+   "file": "assets/world/c1-sock.png",
+   "size": [
+    64,
+    126
+   ],
+   "bytes": 2467,
+   "kind": "near",
+   "theme": "c1",
+   "res": 1.5,
+   "pad": 0,
+   "use": "黎明 · 基础测试区 · 近景 风向袋"
+  },
+  "c1-boxes": {
+   "file": "assets/world/c1-boxes.png",
+   "size": [
+    106,
+    69
+   ],
+   "bytes": 7214,
+   "kind": "near",
+   "theme": "c1",
+   "res": 1.5,
+   "pad": 0,
+   "use": "黎明 · 基础测试区 · 近景 集装箱"
+  },
+  "c1-hut": {
+   "file": "assets/world/c1-hut.png",
+   "size": [
+    110,
+    57
+   ],
+   "bytes": 5997,
+   "kind": "near",
+   "theme": "c1",
+   "res": 1.5,
+   "pad": 0,
+   "use": "黎明 · 基础测试区 · 近景 车间"
+  },
+  "c1-cabin": {
+   "file": "assets/world/c1-cabin.png",
+   "size": [
+    95,
+    51
+   ],
+   "bytes": 4787,
+   "kind": "near",
+   "theme": "c1",
+   "res": 1.5,
+   "pad": 0,
+   "use": "黎明 · 基础测试区 · 近景 板房"
   },
   "c1-mid": {
    "file": "assets/world/c1-mid.png",
    "size": [
-    1024,
-    224
+    1200,
+    148
    ],
-   "bytes": 38535,
+   "bytes": 16371,
    "kind": "layer",
    "theme": "c1",
-   "use": "春山淡墨 · 中景山峦",
+   "res": 1.25,
    "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.18,
-    0.15
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 40
-   },
-   "fogBelow": {
-    "color": "#f2ecdc",
-    "alpha": 0.7
-   }
+   "use": "黎明 · 基础测试区 · 中景（机库、远处的灯塔、集装箱、车间，横向无缝）"
   },
-  "c1-near": {
-   "file": "assets/world/c1-near.png",
+  "c2-sky": {
+   "file": "assets/world/c2-sky.jpg",
    "size": [
-    1024,
-    160
+    670,
+    550
    ],
-   "bytes": 39086,
-   "kind": "layer",
-   "theme": "c1",
-   "use": "春山淡墨 · 近景树石",
-   "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.42,
-    0.35
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 52
-   },
-   "fogBelow": {
-    "color": "#f2ecdc",
-    "alpha": 0.8
-   }
-  },
-  "c2-far": {
-   "file": "assets/world/c2-far.png",
-   "size": [
-    512,
-    128
-   ],
-   "bytes": 13368,
+   "bytes": 19853,
    "kind": "layer",
    "theme": "c2",
-   "use": "江河烟雨 · 远山",
-   "tileX": true,
-   "scale": 2,
-   "parallax": [
-    0.06,
-    0.05
+   "use": "阴天 · 涉水测试池 · 天空和远山（不透明，横向无缝）",
+   "res": 1.25,
+   "tileX": true
+  },
+  "c2-tower": {
+   "file": "assets/world/c2-tower.png",
+   "size": [
+    108,
+    300
    ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 46
-   },
-   "fogBelow": {
-    "color": "#ebeae2",
-    "alpha": 0.55
-   }
+   "bytes": 16130,
+   "kind": "near",
+   "theme": "c2",
+   "res": 1.5,
+   "pad": 0,
+   "use": "阴天 · 涉水测试池 · 近景 控制塔"
+  },
+  "c2-flood": {
+   "file": "assets/world/c2-flood.png",
+   "size": [
+    66,
+    348
+   ],
+   "bytes": 10861,
+   "kind": "near",
+   "theme": "c2",
+   "res": 1.5,
+   "pad": 0,
+   "use": "阴天 · 涉水测试池 · 近景 泛光灯塔"
+  },
+  "c2-sock": {
+   "file": "assets/world/c2-sock.png",
+   "size": [
+    64,
+    126
+   ],
+   "bytes": 2492,
+   "kind": "near",
+   "theme": "c2",
+   "res": 1.5,
+   "pad": 0,
+   "use": "阴天 · 涉水测试池 · 近景 风向袋"
+  },
+  "c2-boxes": {
+   "file": "assets/world/c2-boxes.png",
+   "size": [
+    106,
+    69
+   ],
+   "bytes": 7495,
+   "kind": "near",
+   "theme": "c2",
+   "res": 1.5,
+   "pad": 0,
+   "use": "阴天 · 涉水测试池 · 近景 集装箱"
+  },
+  "c2-hut": {
+   "file": "assets/world/c2-hut.png",
+   "size": [
+    110,
+    57
+   ],
+   "bytes": 6004,
+   "kind": "near",
+   "theme": "c2",
+   "res": 1.5,
+   "pad": 0,
+   "use": "阴天 · 涉水测试池 · 近景 车间"
+  },
+  "c2-cabin": {
+   "file": "assets/world/c2-cabin.png",
+   "size": [
+    95,
+    51
+   ],
+   "bytes": 4949,
+   "kind": "near",
+   "theme": "c2",
+   "res": 1.5,
+   "pad": 0,
+   "use": "阴天 · 涉水测试池 · 近景 板房"
   },
   "c2-mid": {
    "file": "assets/world/c2-mid.png",
    "size": [
-    1024,
-    224
+    1200,
+    148
    ],
-   "bytes": 35747,
+   "bytes": 16760,
    "kind": "layer",
    "theme": "c2",
-   "use": "江河烟雨 · 中景山峦",
+   "res": 1.25,
    "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.18,
-    0.15
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 40
-   },
-   "fogBelow": {
-    "color": "#ebeae2",
-    "alpha": 0.7
-   }
+   "use": "阴天 · 涉水测试池 · 中景（机库、远处的灯塔、集装箱、车间，横向无缝）"
   },
-  "c2-near": {
-   "file": "assets/world/c2-near.png",
+  "c3-sky": {
+   "file": "assets/world/c3-sky.jpg",
    "size": [
-    1024,
-    160
+    670,
+    550
    ],
-   "bytes": 28225,
-   "kind": "layer",
-   "theme": "c2",
-   "use": "江河烟雨 · 近景树石",
-   "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.42,
-    0.35
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 52
-   },
-   "fogBelow": {
-    "color": "#ebeae2",
-    "alpha": 0.8
-   }
-  },
-  "c3-far": {
-   "file": "assets/world/c3-far.png",
-   "size": [
-    512,
-    128
-   ],
-   "bytes": 11605,
+   "bytes": 24829,
    "kind": "layer",
    "theme": "c3",
-   "use": "峡谷赭石 · 远山",
-   "tileX": true,
-   "scale": 2,
-   "parallax": [
-    0.06,
-    0.05
+   "use": "黄昏 · 障碍测试区 · 天空和远山（不透明，横向无缝）",
+   "res": 1.25,
+   "tileX": true
+  },
+  "c3-tower": {
+   "file": "assets/world/c3-tower.png",
+   "size": [
+    150,
+    342
    ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 46
-   },
-   "fogBelow": {
-    "color": "#f1e6cf",
-    "alpha": 0.55
-   }
+   "bytes": 15882,
+   "kind": "near",
+   "theme": "c3",
+   "res": 1.5,
+   "pad": 14,
+   "use": "黄昏 · 障碍测试区 · 近景 控制塔"
+  },
+  "c3-flood": {
+   "file": "assets/world/c3-flood.png",
+   "size": [
+    108,
+    390
+   ],
+   "bytes": 10552,
+   "kind": "near",
+   "theme": "c3",
+   "res": 1.5,
+   "pad": 14,
+   "use": "黄昏 · 障碍测试区 · 近景 泛光灯塔"
+  },
+  "c3-sock": {
+   "file": "assets/world/c3-sock.png",
+   "size": [
+    106,
+    168
+   ],
+   "bytes": 2489,
+   "kind": "near",
+   "theme": "c3",
+   "res": 1.5,
+   "pad": 14,
+   "use": "黄昏 · 障碍测试区 · 近景 风向袋"
+  },
+  "c3-boxes": {
+   "file": "assets/world/c3-boxes.png",
+   "size": [
+    148,
+    111
+   ],
+   "bytes": 7144,
+   "kind": "near",
+   "theme": "c3",
+   "res": 1.5,
+   "pad": 14,
+   "use": "黄昏 · 障碍测试区 · 近景 集装箱"
+  },
+  "c3-hut": {
+   "file": "assets/world/c3-hut.png",
+   "size": [
+    152,
+    99
+   ],
+   "bytes": 5902,
+   "kind": "near",
+   "theme": "c3",
+   "res": 1.5,
+   "pad": 14,
+   "use": "黄昏 · 障碍测试区 · 近景 车间"
+  },
+  "c3-cabin": {
+   "file": "assets/world/c3-cabin.png",
+   "size": [
+    137,
+    93
+   ],
+   "bytes": 4805,
+   "kind": "near",
+   "theme": "c3",
+   "res": 1.5,
+   "pad": 14,
+   "use": "黄昏 · 障碍测试区 · 近景 板房"
   },
   "c3-mid": {
    "file": "assets/world/c3-mid.png",
    "size": [
-    1024,
-    224
+    1200,
+    148
    ],
-   "bytes": 36771,
+   "bytes": 16652,
    "kind": "layer",
    "theme": "c3",
-   "use": "峡谷赭石 · 中景山峦",
+   "res": 1.25,
    "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.18,
-    0.15
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 40
-   },
-   "fogBelow": {
-    "color": "#f1e6cf",
-    "alpha": 0.7
-   }
+   "use": "黄昏 · 障碍测试区 · 中景（机库、远处的灯塔、集装箱、车间，横向无缝）"
   },
-  "c3-near": {
-   "file": "assets/world/c3-near.png",
+  "c4-sky": {
+   "file": "assets/world/c4-sky.jpg",
    "size": [
-    1024,
-    160
+    670,
+    550
    ],
-   "bytes": 22831,
-   "kind": "layer",
-   "theme": "c3",
-   "use": "峡谷赭石 · 近景树石",
-   "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.42,
-    0.35
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 52
-   },
-   "fogBelow": {
-    "color": "#f1e6cf",
-    "alpha": 0.8
-   }
-  },
-  "c4-far": {
-   "file": "assets/world/c4-far.png",
-   "size": [
-    512,
-    128
-   ],
-   "bytes": 11363,
+   "bytes": 17256,
    "kind": "layer",
    "theme": "c4",
-   "use": "风雨暮色 · 远山",
-   "tileX": true,
-   "scale": 2,
-   "parallax": [
-    0.06,
-    0.05
+   "use": "夜间 · 全天候测试场 · 天空和远山（不透明，横向无缝）",
+   "res": 1.25,
+   "tileX": true
+  },
+  "c4-tower": {
+   "file": "assets/world/c4-tower.png",
+   "size": [
+    162,
+    354
    ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 46
-   },
-   "fogBelow": {
-    "color": "#e9dcc4",
-    "alpha": 0.55
-   }
+   "bytes": 18443,
+   "kind": "near",
+   "theme": "c4",
+   "res": 1.5,
+   "pad": 18,
+   "use": "夜间 · 全天候测试场 · 近景 控制塔"
+  },
+  "c4-flood": {
+   "file": "assets/world/c4-flood.png",
+   "size": [
+    120,
+    402
+   ],
+   "bytes": 11681,
+   "kind": "near",
+   "theme": "c4",
+   "res": 1.5,
+   "pad": 18,
+   "use": "夜间 · 全天候测试场 · 近景 泛光灯塔"
+  },
+  "c4-sock": {
+   "file": "assets/world/c4-sock.png",
+   "size": [
+    118,
+    180
+   ],
+   "bytes": 2642,
+   "kind": "near",
+   "theme": "c4",
+   "res": 1.5,
+   "pad": 18,
+   "use": "夜间 · 全天候测试场 · 近景 风向袋"
+  },
+  "c4-boxes": {
+   "file": "assets/world/c4-boxes.png",
+   "size": [
+    160,
+    123
+   ],
+   "bytes": 7832,
+   "kind": "near",
+   "theme": "c4",
+   "res": 1.5,
+   "pad": 18,
+   "use": "夜间 · 全天候测试场 · 近景 集装箱"
+  },
+  "c4-hut": {
+   "file": "assets/world/c4-hut.png",
+   "size": [
+    164,
+    111
+   ],
+   "bytes": 6301,
+   "kind": "near",
+   "theme": "c4",
+   "res": 1.5,
+   "pad": 18,
+   "use": "夜间 · 全天候测试场 · 近景 车间"
+  },
+  "c4-cabin": {
+   "file": "assets/world/c4-cabin.png",
+   "size": [
+    149,
+    105
+   ],
+   "bytes": 5225,
+   "kind": "near",
+   "theme": "c4",
+   "res": 1.5,
+   "pad": 18,
+   "use": "夜间 · 全天候测试场 · 近景 板房"
   },
   "c4-mid": {
    "file": "assets/world/c4-mid.png",
    "size": [
-    1024,
-    224
+    1200,
+    148
    ],
-   "bytes": 34552,
+   "bytes": 18293,
    "kind": "layer",
    "theme": "c4",
-   "use": "风雨暮色 · 中景山峦",
+   "res": 1.25,
    "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.18,
-    0.15
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 40
-   },
-   "fogBelow": {
-    "color": "#e9dcc4",
-    "alpha": 0.7
-   }
+   "use": "夜间 · 全天候测试场 · 中景（机库、远处的灯塔、集装箱、车间，横向无缝）"
   },
-  "c4-near": {
-   "file": "assets/world/c4-near.png",
-   "size": [
-    1024,
-    160
-   ],
-   "bytes": 20088,
-   "kind": "layer",
-   "theme": "c4",
-   "use": "风雨暮色 · 近景树石",
-   "tileX": true,
-   "scale": 1,
-   "parallax": [
-    0.42,
-    0.35
-   ],
-   "anchor": {
-    "to": "horizon",
-    "edge": "bottom",
-    "offset": 52
-   },
-   "fogBelow": {
-    "color": "#e9dcc4",
-    "alpha": 0.8
-   }
-  },
-  "mist": {
-   "file": "assets/world/mist.png",
-   "size": [
-    512,
-    64
-   ],
-   "bytes": 8634,
-   "kind": "layer",
-   "theme": "*",
-   "use": "雾带（纸色云絮，随时间飘）",
-   "tileX": true,
-   "scale": 1,
-   "layers": {
-    "mist1": {
-     "scale": 1,
-     "parallaxX": 0.1,
-     "parallaxY": 0.08,
-     "bottom": 14,
-     "alpha": 0.55,
-     "driftX": -6,
-     "note": "远山和中景之间的雾带，随时间往左飘"
-    },
-    "mist2": {
-     "scale": 1,
-     "parallaxX": 0.3,
-     "parallaxY": 0.25,
-     "bottom": 34,
-     "alpha": 0.6,
-     "driftX": -10
-    }
-   }
-  },
-  "cloud": {
-   "file": "assets/world/cloud.png",
+  "concrete": {
+   "file": "assets/world/concrete.jpg",
    "size": [
     384,
-    128
+    384
    ],
-   "bytes": 12292,
-   "kind": "sprite",
-   "theme": "*",
-   "use": "乌云（一朵，四周淡出，不平铺），不能进比赛界面顶上的标题和进度条那一条：雨区上空从 x0 - 3 到 x1 + 3 每 6 米一朵（世界 x，视差 1），上下错开 0–20 像素，顶边在画面高 20% 处，左右镜像交替；第四章整段天上都有（不透明度 0.5），其它章只在雨区（0.85）",
-   "scale": 1,
-   "anchor": {
-    "to": "sky",
-    "edge": "top",
-    "offset": "画面高 × 0.2"
-   }
-  },
-  "sun": {
-   "file": "assets/world/sun.png",
-   "size": [
-    64,
-    64
-   ],
-   "bytes": 1267,
-   "kind": "sprite",
-   "theme": "*",
-   "use": "太阳（朱红圆）。位置见 themes.*.sun：x 为画面宽的比例，y 为相对地平线的屏幕像素，r 为半径",
-   "scale": "r / 30"
-  },
-  "bird": {
-   "file": "assets/world/bird.png",
-   "size": [
-    80,
-    24
-   ],
-   "bytes": 680,
-   "kind": "sprite",
-   "theme": "*",
-   "use": "飞鸟，两帧（左右各 40×24），0.25 秒换一帧；画在天上，视差 0.05，慢慢横飞",
-   "frames": 2,
-   "scale": 0.5
-  },
-  "ground": {
-   "file": "assets/world/ground.png",
-   "size": [
-    256,
-    256
-   ],
-   "bytes": 17451,
+   "bytes": 15085,
    "kind": "pattern",
    "theme": "*",
-   "use": "地面纹理：四方无缝，叠在每章的地面底色上（themes.*.ground.fill），不透明度 ground.tex；跟着世界移动",
+   "res": 2,
    "tileX": true,
    "tileY": true,
-   "scale": 1
+   "use": "地面混凝土剖面：四方无缝，跟着世界移动（锚在世界原点），模板缝 2.56 × 1.28 米；上面再叠主题的明暗渐变 themes.*.ground.shade"
   },
-  "wash": {
-   "file": "assets/world/wash.png",
+  "fence": {
+   "file": "assets/world/fence.png",
    "size": [
-    256,
-    64
+    192,
+    80
    ],
-   "bytes": 4045,
+   "bytes": 676,
    "kind": "strip",
    "theme": "*",
-   "use": "地面边缘下的淡墨晕：沿地形顶边贴成条带，上边贴着地面线，往下 1.2 米渐淡；可以按 ground.wash 着色",
+   "res": 2,
    "tileX": true,
-   "meters": [
-    6.826666666666667,
-    1.2
-   ]
+   "use": "近景的围栏：96 逻辑像素一根立柱，高 40（底下 4 是路缘石），横向平铺，不透明度 themes.*.fence"
   },
-  "edge": {
-   "file": "assets/world/edge.png",
+  "sediment": {
+   "file": "assets/world/sediment.png",
    "size": [
     256,
     24
    ],
-   "bytes": 1477,
+   "bytes": 3219,
    "kind": "strip",
    "theme": "*",
-   "use": "地面顶上的毛笔墨线：沿地形折线贴成条带（中线就是地面线），粗细起伏、带飞白",
+   "res": 2,
    "tileX": true,
-   "meters": [
-    6.826666666666667,
-    0.26
-   ]
+   "use": "池底沉积物：底边贴池底，裁在水池多边形里，0.32 米高（12 逻辑像素 × k / k0），跟着世界移动"
   },
-  "water": {
-   "file": "assets/world/water.png",
+  "caustics": {
+   "file": "assets/world/caustics.png",
    "size": [
     256,
-    64
+    48
    ],
-   "bytes": 4806,
+   "bytes": 2558,
    "kind": "strip",
    "theme": "*",
-   "use": "水面：横向无缝，顶边对齐水面 level，往下 64 像素；再往下用 themes.*.water 的渐变填满到池底。贴图本身横向慢慢流动（每秒 6 像素）",
+   "res": 2,
    "tileX": true,
-   "scale": 1
+   "use": "水面下的光纹：顶边贴水面，裁在水里，按 k / k0 缩放，每秒往右流 8 逻辑像素，不透明度 0.35"
   },
-  "mud": {
-   "file": "assets/world/mud.png",
+  "dust": {
+   "file": "assets/world/dust.png",
    "size": [
-    256,
-    32
+    48,
+    48
    ],
-   "bytes": 2331,
-   "kind": "strip",
-   "theme": "*",
-   "use": "池底淤泥：铺满整个池子宽，底边对齐池底（terrain.pools 的 bottom），裁在水体多边形里，两头顺着岸坡收掉，不透明度 0.75",
-   "tileX": true,
-   "meters": [
-    6.826666666666667,
-    0.8533333333333334
-   ]
-  },
-  "paper": {
-   "file": "assets/world/paper.png",
-   "size": [
-    256,
-    256
-   ],
-   "bytes": 16592,
-   "kind": "pattern",
-   "theme": "*",
-   "use": "宣纸纹理：整个比赛画面最后叠一层（屏幕空间，不跟世界动），不透明度 1（纹理本身很淡）",
-   "tileX": true,
-   "tileY": true,
-   "scale": 1
-  },
-  "pine": {
-   "file": "assets/world/pine.png",
-   "size": [
-    157,
-    202
-   ],
-   "bytes": 7191,
-   "kind": "deco",
-   "theme": [
-    "c3"
-   ],
-   "use": "松（高）",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    2.8,
-    3.61
-   ]
-  },
-  "pine2": {
-   "file": "assets/world/pine2.png",
-   "size": [
-    157,
-    157
-   ],
-   "bytes": 5834,
-   "kind": "deco",
-   "theme": [
-    "c1",
-    "c3"
-   ],
-   "use": "斜松",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    2.8,
-    2.8
-   ]
-  },
-  "tree": {
-   "file": "assets/world/tree.png",
-   "size": [
-    135,
-    163
-   ],
-   "bytes": 6369,
-   "kind": "deco",
-   "theme": [
-    "c1"
-   ],
-   "use": "点叶树",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    2.41,
-    2.91
-   ]
-  },
-  "blossom": {
-   "file": "assets/world/blossom.png",
-   "size": [
-    135,
-    152
-   ],
-   "bytes": 6115,
-   "kind": "deco",
-   "theme": [
-    "c1"
-   ],
-   "use": "桃花树",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    2.41,
-    2.71
-   ]
-  },
-  "willow": {
-   "file": "assets/world/willow.png",
-   "size": [
-    157,
-    168
-   ],
-   "bytes": 10485,
-   "kind": "deco",
-   "theme": [
-    "c1",
-    "c2"
-   ],
-   "use": "柳",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    2.8,
-    3
-   ]
-  },
-  "bare": {
-   "file": "assets/world/bare.png",
-   "size": [
-    168,
-    168
-   ],
-   "bytes": 2511,
-   "kind": "deco",
-   "theme": [
-    "c3"
-   ],
-   "use": "枯树",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    3,
-    3
-   ]
-  },
-  "bare-wind": {
-   "file": "assets/world/bare-wind.png",
-   "size": [
-    180,
-    157
-   ],
-   "bytes": 2968,
-   "kind": "deco",
-   "theme": [
-    "c4"
-   ],
-   "use": "风里的枯树（往右倒）",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    3.21,
-    2.8
-   ]
-  },
-  "bamboo": {
-   "file": "assets/world/bamboo.png",
-   "size": [
-    101,
-    157
-   ],
-   "bytes": 3246,
-   "kind": "deco",
-   "theme": [
-    "c2",
-    "c4"
-   ],
-   "use": "竹",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    1.8,
-    2.8
-   ]
-  },
-  "grass": {
-   "file": "assets/world/grass.png",
-   "size": [
-    51,
-    31
-   ],
-   "bytes": 1322,
-   "kind": "deco",
-   "theme": [
-    "c1",
-    "c2"
-   ],
-   "use": "草丛",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    0.91,
-    0.55
-   ]
-  },
-  "grass2": {
-   "file": "assets/world/grass2.png",
-   "size": [
-    40,
-    24
-   ],
-   "bytes": 761,
-   "kind": "deco",
-   "theme": [
-    "c3",
-    "c4"
-   ],
-   "use": "矮草",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    0.71,
-    0.43
-   ]
-  },
-  "flowers": {
-   "file": "assets/world/flowers.png",
-   "size": [
-    51,
-    28
-   ],
-   "bytes": 1432,
-   "kind": "deco",
-   "theme": [
-    "c1"
-   ],
-   "use": "野花",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    0.91,
-    0.5
-   ]
-  },
-  "reeds": {
-   "file": "assets/world/reeds.png",
-   "size": [
-    79,
-    90
-   ],
-   "bytes": 2590,
-   "kind": "deco",
-   "theme": [
-    "c2"
-   ],
-   "use": "芦苇",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    1.41,
-    1.61
-   ]
-  },
-  "rock": {
-   "file": "assets/world/rock.png",
-   "size": [
-    62,
-    42
-   ],
-   "bytes": 1363,
-   "kind": "deco",
-   "theme": [
-    "c1",
-    "c2",
-    "c3",
-    "c4"
-   ],
-   "use": "石头",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    1.11,
-    0.75
-   ]
-  },
-  "rock2": {
-   "file": "assets/world/rock2.png",
-   "size": [
-    90,
-    62
-   ],
-   "bytes": 2073,
-   "kind": "deco",
-   "theme": [
-    "c3"
-   ],
-   "use": "大石",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    1.61,
-    1.11
-   ]
-  },
-  "rock3": {
-   "file": "assets/world/rock3.png",
-   "size": [
-    40,
-    24
-   ],
-   "bytes": 959,
-   "kind": "deco",
-   "theme": [
-    "c1",
-    "c2",
-    "c3",
-    "c4"
-   ],
-   "use": "小石",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ],
-   "meters": [
-    0.71,
-    0.43
-   ]
-  },
-  "stele": {
-   "file": "assets/world/stele.png",
-   "size": [
-    84,
-    107
-   ],
-   "bytes": 3165,
-   "kind": "marker",
-   "use": "起点石碑（刻“起”）",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ]
-  },
-  "gate": {
-   "file": "assets/world/gate.png",
-   "size": [
-    292,
-    258
-   ],
-   "bytes": 3544,
-   "kind": "marker",
-   "use": "终点牌坊（匾额“终”）",
-   "ppm": 56,
-   "pivot": [
-    0.5,
-    1
-   ]
-  },
-  "box-swap": {
-   "file": "assets/world/box-swap.png",
-   "size": [
-    96,
-    96
-   ],
-   "bytes": 2669,
-   "kind": "pickup",
-   "use": "道具匣（木匣 + 印章「换」）",
-   "ppm": 80,
-   "pivot": [
-    0.5,
-    0.5
-   ]
-  },
-  "box-ball": {
-   "file": "assets/world/box-ball.png",
-   "size": [
-    96,
-    96
-   ],
-   "bytes": 2570,
-   "kind": "pickup",
-   "use": "道具匣（木匣 + 印章「球」）",
-   "ppm": 80,
-   "pivot": [
-    0.5,
-    0.5
-   ]
-  },
-  "box-skill": {
-   "file": "assets/world/box-skill.png",
-   "size": [
-    96,
-    96
-   ],
-   "bytes": 2724,
-   "kind": "pickup",
-   "use": "道具匣（木匣 + 印章「技」）",
-   "ppm": 80,
-   "pivot": [
-    0.5,
-    0.5
-   ]
-  },
-  "dot": {
-   "file": "assets/world/dot.png",
-   "size": [
-    32,
-    32
-   ],
-   "bytes": 716,
+   "bytes": 1516,
    "kind": "particle",
-   "use": "软墨点：尘土、墨晕（放大、淡出）",
-   "scale": 0.5,
-   "note": "参数见 README.md"
-  },
-  "inkdrop": {
-   "file": "assets/world/inkdrop.png",
-   "size": [
-    24,
-    24
-   ],
-   "bytes": 430,
-   "kind": "particle",
-   "use": "墨滴：落地、起跳溅起的墨点",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "theme": "*",
+   "res": 2,
+   "use": "尘土（车轮在干地上快跑、落地）：放大、淡出"
   },
   "splash": {
    "file": "assets/world/splash.png",
    "size": [
-    16,
-    16
+    20,
+    20
    ],
-   "bytes": 730,
+   "bytes": 1458,
    "kind": "particle",
-   "use": "水花水珠",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "theme": "*",
+   "res": 2,
+   "use": "水花水珠：白色带一点青，左上高光"
+  },
+  "drop": {
+   "file": "assets/world/drop.png",
+   "size": [
+    12,
+    24
+   ],
+   "bytes": 408,
+   "kind": "particle",
+   "theme": "*",
+   "res": 2,
+   "use": "水滴（车身洒出的水）：竖着的水滴形"
   },
   "ring": {
    "file": "assets/world/ring.png",
    "size": [
-    64,
-    64
+    96,
+    96
    ],
-   "bytes": 2834,
+   "bytes": 2864,
    "kind": "particle",
-   "use": "墨圈：水纹、落地冲击、变大技能的墨晕（压扁成椭圆就是水纹）",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "theme": "*",
+   "res": 2,
+   "use": "水纹圈：压扁成椭圆贴在水面上（入水）"
   },
   "streak": {
    "file": "assets/world/streak.png",
@@ -1354,47 +1094,559 @@
     128,
     12
    ],
-   "bytes": 1033,
+   "bytes": 1149,
    "kind": "particle",
-   "use": "干笔线：冲刺的速度线、飞行的风线",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "theme": "*",
+   "res": 2,
+   "use": "速度线、风线（冲刺、飞行）：两头尖的白线"
   },
-  "rain": {
-   "file": "assets/world/rain.png",
+  "c1-props": {
+   "file": "assets/world/c1-props.png",
    "size": [
-    6,
-    48
+    652,
+    135
    ],
-   "bytes": 377,
-   "kind": "particle",
-   "use": "雨丝（竖直，按风向转约 -5°）",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "bytes": 23093,
+   "kind": "atlas",
+   "theme": "c1",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "frames": {
+    "cone": [
+     0,
+     82,
+     34,
+     53
+    ],
+    "barrier": [
+     36,
+     75,
+     101,
+     60
+    ],
+    "barricade": [
+     139,
+     60,
+     97,
+     75
+    ],
+    "sign": [
+     238,
+     7,
+     65,
+     128
+    ],
+    "tires": [
+     305,
+     79,
+     59,
+     56
+    ],
+    "drums": [
+     366,
+     67,
+     75,
+     68
+    ],
+    "board": [
+     443,
+     34,
+     124,
+     101
+    ],
+    "wade": [
+     569,
+     0,
+     81,
+     135
+    ]
+   },
+   "use": "黎明 · 基础测试区 · 装饰图集：cone 锥桶，barrier 水马，barricade 路障架，sign 警示牌，tires 轮胎堆，drums 油桶，board 距离牌（空白，数字运行时写），wade 涉水警示牌"
   },
-  "petal": {
-   "file": "assets/world/petal.png",
+  "c1-start": {
+   "file": "assets/world/c1-start.png",
    "size": [
-    16,
-    12
+    315,
+    290
    ],
-   "bytes": 305,
-   "kind": "particle",
-   "use": "桃花瓣（第一章飘落）",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "bytes": 22685,
+   "kind": "marker",
+   "theme": "c1",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "黎明 · 基础测试区 · 起点龙门（起跑灯）"
   },
-  "leaf": {
-   "file": "assets/world/leaf.png",
+  "c1-finish": {
+   "file": "assets/world/c1-finish.png",
    "size": [
-    16,
-    12
+    315,
+    286
    ],
-   "bytes": 262,
-   "kind": "particle",
-   "use": "墨色落叶（第四章被风吹）",
-   "scale": 0.5,
-   "note": "参数见 README.md"
+   "bytes": 30689,
+   "kind": "marker",
+   "theme": "c1",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "黎明 · 基础测试区 · 终点龙门（黑白格）"
+  },
+  "c1-truss": {
+   "file": "assets/world/c1-truss.png",
+   "size": [
+    120,
+    68
+   ],
+   "bytes": 1094,
+   "kind": "strip",
+   "theme": "c1",
+   "ppm": 75,
+   "tileX": true,
+   "nozzle": 0.82,
+   "use": "黎明 · 基础测试区 · 喷淋龙门架横梁（1.6 米一格，横向平铺，高 0.9 米；喷嘴口在顶边往下 0.82 米）"
+  },
+  "c1-leg": {
+   "file": "assets/world/c1-leg.png",
+   "size": [
+    38,
+    120
+   ],
+   "bytes": 1214,
+   "kind": "strip",
+   "theme": "c1",
+   "ppm": 75,
+   "tileY": true,
+   "use": "黎明 · 基础测试区 · 喷淋龙门架的腿（0.5 米宽，1.6 米一格，竖向平铺）"
+  },
+  "c2-props": {
+   "file": "assets/world/c2-props.png",
+   "size": [
+    652,
+    135
+   ],
+   "bytes": 20534,
+   "kind": "atlas",
+   "theme": "c2",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "frames": {
+    "cone": [
+     0,
+     82,
+     34,
+     53
+    ],
+    "barrier": [
+     36,
+     75,
+     101,
+     60
+    ],
+    "barricade": [
+     139,
+     60,
+     97,
+     75
+    ],
+    "sign": [
+     238,
+     7,
+     65,
+     128
+    ],
+    "tires": [
+     305,
+     79,
+     59,
+     56
+    ],
+    "drums": [
+     366,
+     67,
+     75,
+     68
+    ],
+    "board": [
+     443,
+     34,
+     124,
+     101
+    ],
+    "wade": [
+     569,
+     0,
+     81,
+     135
+    ]
+   },
+   "use": "阴天 · 涉水测试池 · 装饰图集：cone 锥桶，barrier 水马，barricade 路障架，sign 警示牌，tires 轮胎堆，drums 油桶，board 距离牌（空白，数字运行时写），wade 涉水警示牌"
+  },
+  "c2-start": {
+   "file": "assets/world/c2-start.png",
+   "size": [
+    315,
+    290
+   ],
+   "bytes": 22765,
+   "kind": "marker",
+   "theme": "c2",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "阴天 · 涉水测试池 · 起点龙门（起跑灯）"
+  },
+  "c2-finish": {
+   "file": "assets/world/c2-finish.png",
+   "size": [
+    315,
+    286
+   ],
+   "bytes": 30785,
+   "kind": "marker",
+   "theme": "c2",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "阴天 · 涉水测试池 · 终点龙门（黑白格）"
+  },
+  "c2-truss": {
+   "file": "assets/world/c2-truss.png",
+   "size": [
+    120,
+    68
+   ],
+   "bytes": 1075,
+   "kind": "strip",
+   "theme": "c2",
+   "ppm": 75,
+   "tileX": true,
+   "nozzle": 0.82,
+   "use": "阴天 · 涉水测试池 · 喷淋龙门架横梁（1.6 米一格，横向平铺，高 0.9 米；喷嘴口在顶边往下 0.82 米）"
+  },
+  "c2-leg": {
+   "file": "assets/world/c2-leg.png",
+   "size": [
+    38,
+    120
+   ],
+   "bytes": 1209,
+   "kind": "strip",
+   "theme": "c2",
+   "ppm": 75,
+   "tileY": true,
+   "use": "阴天 · 涉水测试池 · 喷淋龙门架的腿（0.5 米宽，1.6 米一格，竖向平铺）"
+  },
+  "c3-props": {
+   "file": "assets/world/c3-props.png",
+   "size": [
+    652,
+    135
+   ],
+   "bytes": 20284,
+   "kind": "atlas",
+   "theme": "c3",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "frames": {
+    "cone": [
+     0,
+     82,
+     34,
+     53
+    ],
+    "barrier": [
+     36,
+     75,
+     101,
+     60
+    ],
+    "barricade": [
+     139,
+     60,
+     97,
+     75
+    ],
+    "sign": [
+     238,
+     7,
+     65,
+     128
+    ],
+    "tires": [
+     305,
+     79,
+     59,
+     56
+    ],
+    "drums": [
+     366,
+     67,
+     75,
+     68
+    ],
+    "board": [
+     443,
+     34,
+     124,
+     101
+    ],
+    "wade": [
+     569,
+     0,
+     81,
+     135
+    ]
+   },
+   "use": "黄昏 · 障碍测试区 · 装饰图集：cone 锥桶，barrier 水马，barricade 路障架，sign 警示牌，tires 轮胎堆，drums 油桶，board 距离牌（空白，数字运行时写），wade 涉水警示牌"
+  },
+  "c3-start": {
+   "file": "assets/world/c3-start.png",
+   "size": [
+    315,
+    290
+   ],
+   "bytes": 22512,
+   "kind": "marker",
+   "theme": "c3",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "黄昏 · 障碍测试区 · 起点龙门（起跑灯）"
+  },
+  "c3-finish": {
+   "file": "assets/world/c3-finish.png",
+   "size": [
+    315,
+    286
+   ],
+   "bytes": 30248,
+   "kind": "marker",
+   "theme": "c3",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "黄昏 · 障碍测试区 · 终点龙门（黑白格）"
+  },
+  "c3-truss": {
+   "file": "assets/world/c3-truss.png",
+   "size": [
+    120,
+    68
+   ],
+   "bytes": 1042,
+   "kind": "strip",
+   "theme": "c3",
+   "ppm": 75,
+   "tileX": true,
+   "nozzle": 0.82,
+   "use": "黄昏 · 障碍测试区 · 喷淋龙门架横梁（1.6 米一格，横向平铺，高 0.9 米；喷嘴口在顶边往下 0.82 米）"
+  },
+  "c3-leg": {
+   "file": "assets/world/c3-leg.png",
+   "size": [
+    38,
+    120
+   ],
+   "bytes": 1120,
+   "kind": "strip",
+   "theme": "c3",
+   "ppm": 75,
+   "tileY": true,
+   "use": "黄昏 · 障碍测试区 · 喷淋龙门架的腿（0.5 米宽，1.6 米一格，竖向平铺）"
+  },
+  "c4-props": {
+   "file": "assets/world/c4-props.png",
+   "size": [
+    652,
+    135
+   ],
+   "bytes": 22489,
+   "kind": "atlas",
+   "theme": "c4",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "frames": {
+    "cone": [
+     0,
+     82,
+     34,
+     53
+    ],
+    "barrier": [
+     36,
+     75,
+     101,
+     60
+    ],
+    "barricade": [
+     139,
+     60,
+     97,
+     75
+    ],
+    "sign": [
+     238,
+     7,
+     65,
+     128
+    ],
+    "tires": [
+     305,
+     79,
+     59,
+     56
+    ],
+    "drums": [
+     366,
+     67,
+     75,
+     68
+    ],
+    "board": [
+     443,
+     34,
+     124,
+     101
+    ],
+    "wade": [
+     569,
+     0,
+     81,
+     135
+    ]
+   },
+   "use": "夜间 · 全天候测试场 · 装饰图集：cone 锥桶，barrier 水马，barricade 路障架，sign 警示牌，tires 轮胎堆，drums 油桶，board 距离牌（空白，数字运行时写），wade 涉水警示牌"
+  },
+  "c4-start": {
+   "file": "assets/world/c4-start.png",
+   "size": [
+    315,
+    290
+   ],
+   "bytes": 21116,
+   "kind": "marker",
+   "theme": "c4",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "夜间 · 全天候测试场 · 起点龙门（起跑灯）"
+  },
+  "c4-finish": {
+   "file": "assets/world/c4-finish.png",
+   "size": [
+    315,
+    286
+   ],
+   "bytes": 30378,
+   "kind": "marker",
+   "theme": "c4",
+   "ppm": 56.25,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "use": "夜间 · 全天候测试场 · 终点龙门（黑白格）"
+  },
+  "c4-truss": {
+   "file": "assets/world/c4-truss.png",
+   "size": [
+    120,
+    68
+   ],
+   "bytes": 1034,
+   "kind": "strip",
+   "theme": "c4",
+   "ppm": 75,
+   "tileX": true,
+   "nozzle": 0.82,
+   "use": "夜间 · 全天候测试场 · 喷淋龙门架横梁（1.6 米一格，横向平铺，高 0.9 米；喷嘴口在顶边往下 0.82 米）"
+  },
+  "c4-leg": {
+   "file": "assets/world/c4-leg.png",
+   "size": [
+    38,
+    120
+   ],
+   "bytes": 1127,
+   "kind": "strip",
+   "theme": "c4",
+   "ppm": 75,
+   "tileY": true,
+   "use": "夜间 · 全天候测试场 · 喷淋龙门架的腿（0.5 米宽，1.6 米一格，竖向平铺）"
+  },
+  "box-swap": {
+   "file": "assets/world/box-swap.png",
+   "size": [
+    90,
+    90
+   ],
+   "bytes": 6591,
+   "kind": "pickup",
+   "theme": "*",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "use": "道具箱（工业货箱，边长 1.2 米）：换字（⇄）"
+  },
+  "box-ball": {
+   "file": "assets/world/box-ball.png",
+   "size": [
+    90,
+    90
+   ],
+   "bytes": 7549,
+   "kind": "pickup",
+   "theme": "*",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "use": "道具箱（工业货箱，边长 1.2 米）：球（地球仪）"
+  },
+  "box-skill": {
+   "file": "assets/world/box-skill.png",
+   "size": [
+    90,
+    90
+   ],
+   "bytes": 7114,
+   "kind": "pickup",
+   "theme": "*",
+   "ppm": 75,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "use": "道具箱（工业货箱，边长 1.2 米）：技能（闪电）"
   }
  }
 }

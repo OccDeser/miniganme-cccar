@@ -4,7 +4,7 @@
 // 每张图下面标着：时间、车身位置、接到的水量、速度。最后打印各场景的平均水平速度。
 const fs = require('fs');
 const path = require('path');
-const { harness } = require('./ui-test.js');
+const { harness, preload } = require('./ui-test.js');
 const { createCanvas } = require('@napi-rs/canvas');
 
 const POOL = [{ t: 'flat', len: 8 }, { t: 'water', w: 22, d: 1.8 }, { t: 'flat', len: 20 }];
@@ -81,10 +81,13 @@ if (require.main === module) {
   const out = oi >= 0 ? args.splice(oi, 2)[1] : path.join('shots', 'film');
   fs.mkdirSync(out, { recursive: true });
   const names = args.length ? args : Object.keys(SCENES);
-  for (const n of names) {
-    if (!SCENES[n]) { console.error('没有这个场景：' + n + '，可选：' + Object.keys(SCENES).join(' ')); process.exitCode = 1; continue; }
-    film(n, SCENES[n], out);
-  }
+  // 先把素材图解码好，胶片里才有世界美术（天空、地面、水池……），不然是朴素的纯色
+  preload().then(() => {
+    for (const n of names) {
+      if (!SCENES[n]) { console.error('没有这个场景：' + n + '，可选：' + Object.keys(SCENES).join(' ')); process.exitCode = 1; continue; }
+      film(n, SCENES[n], out);
+    }
+  }).catch(e => { console.error(e.stack || e); process.exit(1); });
 }
 
 module.exports = { film, SCENES };
