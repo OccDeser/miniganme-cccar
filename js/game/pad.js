@@ -3,7 +3,7 @@
 // 触摸先交给 pad.touch(type, t, rect)，返回 true 表示写字板接管了这次触摸。
 const { COLOR, text, roundRect, hit } = require('./draw.js');
 const { btn } = require('./ui.js');
-const brush = require('./brush.js');
+const material = require('./material.js');
 
 const RECOG_DELAY = 0.55;   // 停笔多久自动识别（秒）
 
@@ -84,9 +84,9 @@ function createPad(G, onPick) {
     ctx.stroke();
     ctx.restore();
     if (!pad.strokes.length && !pad.cur && hint) text(ctx, hint, p.x + p.w / 2, p.y + p.h - 22, 13, COLOR.inkSoft);
-    // 毛笔笔迹：写得慢粗、快细，起笔顿，快速抬笔出锋（brush.trail）
+    // 笔迹：白色技术笔，均匀线宽、圆头（material.trail）。颜色先用正文白，界面重做时统一
     const ink = (list, alpha, live) => {
-      for (const st of list) brush.trail(ctx, st, { width: Math.max(7, p.w * 0.05), em: p.w, top: p.y, color: COLOR.ink, alpha, live, px: 1 / (G.dpr || 2) });
+      for (const st of list) material.trail(ctx, st, { width: Math.max(5, p.w * 0.032), color: '#F2F4F7', alpha, live });
     };
     if (pad.ghost && pad.ghostT > 0) ink(pad.ghost, Math.min(1, pad.ghostT * 2) * 0.8);
     ink(pad.strokes, 1);

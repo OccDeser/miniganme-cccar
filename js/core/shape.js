@@ -392,4 +392,5 @@ function partShape(spec, role) {
   return fromStroke(spec.pts, role);
 }
 
-module.exports = { buildShape, fromStroke, partShape, rectify };
+// simplify、rectify 也给界面画字用（draw.js 的 glyph()：界面里的字和车的零件是同一套几何笔画）
+module.exports = { buildShape, fromStroke, partShape, simplify, rectify };
