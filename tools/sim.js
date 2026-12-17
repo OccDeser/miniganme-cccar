@@ -1,6 +1,6 @@
 // 不开画面跑关卡，调数值用。
 //   node tools/sim.js                                   每关用默认的字、不用道具跑一遍
-//   node tools/sim.js 1 十口十                           第二关，三个字依次是 后轮、车身、前轮
+//   node tools/sim.js 2-1 十口十                         第二章第一关（也可以写总序号 6），三个字依次是 后轮、车身、前轮
 //   node tools/sim.js 1 十口十 "20:ball,45:skill:body,60:swap:front:回"
 //                                                       车开到 20 米用球，45 米激活车身的技能，60 米把前轮换成「回」
 //   node tools/sim.js 1 十口十 auto                      卡住就自动用道具（先球，再技能，再换字）
@@ -52,7 +52,7 @@ function line(li, setupStr, script) {
   const t0 = Date.now();
   const { s, r, log } = run(li, setupStr, script);
   const p = s.parts;
-  console.log(LEVELS[li].name, p.rear + p.body + p.front, r.win ? '通关' : '失败', '用时', r.time.toFixed(1) + 's', '雨', r.rain, '星', r.stars,
+  console.log((LEVELS[li].id || '') + ' ' + LEVELS[li].name, p.rear + p.body + p.front, r.win ? '通关' : '失败', '用时', r.time.toFixed(1) + 's', '雨', r.rain, '星', r.stars,
     '扶正', s.phys.car.resets, '| 到达', s.phys.x().toFixed(0) + '/' + s.terrain.finishX.toFixed(0) + 'm',
     log.length ? '| 道具 ' + log.join(' ') : '', '|', ((Date.now() - t0) / (r.time * 60)).toFixed(3) + 'ms/帧');
 }
@@ -65,7 +65,10 @@ if (require.main === module) {
       const cnt = k => Array.from(b.cells.kind).filter(x => x === k).length * b.cellArea;
       console.log(ch, '车身 笔画', b.strokeArea.toFixed(2), '封闭', cnt(2).toFixed(2), '凹槽', b.cavityArea.toFixed(2), '重心高', b.centroid.y.toFixed(2), '| 轮 段数', w.segs.length);
     }
-  } else if (a != null) line(+a, process.argv[3], process.argv[4]);
+  } else if (a != null) {
+    const li = /^\d+-\d+$/.test(a) ? LEVELS.findIndex(l => l.id === a) : +a;
+    line(li, process.argv[3], process.argv[4]);
+  }
   else for (let i = 0; i < LEVELS.length; i++) line(i);
 }
 module.exports = { run, parseSetup };
