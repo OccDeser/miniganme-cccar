@@ -1,11 +1,18 @@
 // 暂停菜单和设置页的界面测试（复用 ui-test.js 的 harness）：
 //   node tools/ui-test-pause.js             截图放 shots/，812 和 667 两种屏幕高度
 //   node tools/ui-test-pause.js shots 667   只跑一种高度
-// 流程：比赛中暂停 → 截图 → 继续；暂停 → 重来；切后台自动暂停；暂停里的开关；暂停 → 改字 / 选关；设置页开关存档、重置引导、返回。
+// 流程：比赛中暂停 → 截图 → 继续；暂停 → 重来；切后台自动暂停；重画画到一半切后台；暂停里的开关；暂停 → 改车 / 选关；
+// 设置页开关存档、重置引导、返回。
 const path = require('path');
-const { harness, useTestLevel } = require('./ui-test.js');
+const { harness, useTestLevel: useTest, HAND } = require('./ui-test.js');
 
-// 标题 → 选关 → 第一关备车 → 出发
+// 测试关开局装好一辆默认的车（造车页直接能出发）
+function useTestLevel() {
+  useTest();
+  require('../js/core/levels.js')[0].start = { rear: 'circle', body: 'box', front: 'circle' };
+}
+
+// 标题 → 选关 → 第一关造车 → 出发
 function toPlay(T) {
   if (T.scene() !== 'title') T.expect(T.toScene('title', 2000), '加载完进入标题');
   T.tap(T.L().start, '开始'); T.toScene('levels');
@@ -56,17 +63,19 @@ function pauseFlow(H, out) {
   T.tap(menu().L.resume, '继续');
   T.expect(!T.S().paused, '回来点继续');
 
-  // 换字写到一半切后台：回来以后写字板还能用
+  // 重画画到一半切后台：回来以后画板还能用
   T.tap(T.L().items.swap, '重画'); T.step(20);
-  T.expect(!!s().swap, '打开换字');
+  T.expect(!!s().swap, '打开重画');
   const pad = T.L().pad;
   T.touch('start', pad.x + pad.w / 2, pad.y + pad.h / 3, 3);
   T.hide();
-  T.expect(T.S().paused && T.S().pad.touchId == null, '写到一半切后台：暂停，笔画作废');
+  T.expect(T.S().paused && T.S().pad.touchId == null && !T.S().pad.cur, '画到一半切后台：暂停，这一笔作废');
   T.step(12); T.shot('p02-pause-swap');
   T.tap(menu().L.resume, '继续');
-  T.tap(T.L().stabs.rear, '后轮'); T.write('回');
-  T.expect(s().parts.rear === '回', '继续以后还能写字换上');
+  T.touch('end', pad.x + pad.w / 2, pad.y + pad.h / 3, 3);
+  T.expect(s().items.swap === 1, '作废的一笔不扣道具');
+  T.tap(T.L().stabs.rear, '后轮'); T.stroke(HAND.wheel);
+  T.expect(Array.isArray(s().parts.rear.pts) && s().items.swap === 0, '继续以后还能画一笔换上');
   T.step(200);
 
   // 暂停里的音效、音乐开关
@@ -79,9 +88,9 @@ function pauseFlow(H, out) {
   T.tap(menu().L.sound, '音效开关'); T.tap(menu().L.music, '音乐开关');
   T.expect(save().settings.sound === true && save().settings.music === true, '再点一次都打开');
 
-  // 暂停 → 改字
+  // 暂停 → 改车
   T.tap(menu().L.edit, '改车');
-  T.expect(T.toScene('setup'), '改字：回到备车');
+  T.expect(T.toScene('setup'), '改车：回到造车');
   T.tap(T.L().go, '出发'); T.expect(T.toScene('play'), '再出发');
   T.expect(!T.S().paused, '重新进比赛时没有暂停');
   T.step(30);
@@ -128,7 +137,7 @@ function settingsFlow(H, out) {
   T.G.go('settings', { back: 'setup', backArgs: { level: 0 } });
   T.toScene('settings');
   T.tap(T.L().back, '返回');
-  T.expect(T.toScene('setup'), '返回来的地方（备车，带参数）');
+  T.expect(T.toScene('setup'), '返回来的地方（造车，带参数）');
   return T;
 }
 

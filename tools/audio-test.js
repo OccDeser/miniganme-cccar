@@ -4,7 +4,8 @@
 //   关掉音效以后不再出声；关掉音乐以后音乐总线立即归零、不再排新的音；暂停时音乐压小
 //   没有 WebAudio 时一切照常
 //   node tools/audio-test.js
-const { harness, useTestLevel } = require('./ui-test.js');
+const { harness, useTestLevel, HAND } = require('./ui-test.js');
+const CAR = { rear: 'circle', body: 'box', front: 'circle' };
 
 // ---- 假的 WebAudio ----
 function fakeAudioContext(clock) {
@@ -105,32 +106,45 @@ function main() {
   const menuNotes = musicVoices(tm).length;
   T.expect(menuNotes > 0, '菜单音乐在排音：4 秒 ' + menuNotes + ' 个声音节点');
 
-  console.log('== 备车：落笔、识别、按钮');
+  console.log('== 造车：落笔、零件装上、按钮');
   T.tap(T.L().lv0, '第一关'); T.toScene('setup');
-  T.tap(T.L().tabs.body, '车身'); T.write('山');
-  T.tap(T.L().tabs.front, '前轮'); T.write('飞');
-  T.expect(heard('brush').length >= 3, '写字落笔：每一笔一声（' + heard('brush').length + ' 声）');
-  T.expect(heard('recog').length >= 2, '识别成功');
+  T.stroke(HAND.wheel);
+  T.tap(T.L().tabs.body, '车身'); T.stroke(HAND.cup);
+  T.tap(T.L().tabs.front, '前轮'); T.stroke(HAND.wheel);
+  T.expect(heard('brush').length >= 3, '落笔：每一笔一声（' + heard('brush').length + ' 声）');
+  T.expect(heard('part').length >= 3, '画完一笔、零件装上');
   T.expect(heard('tap').length >= 3, '按钮');
 
-  console.log('== 比赛：换字、捡道具、套球、球破、技能、过关、星星');
+  console.log('== 比赛：重画、捡道具、套球、球破、装置、过关、星星');
   T.tap(T.L().go, '出发'); T.toScene('play');
   T.expect(bus().style === 'race', '比赛音乐（快）');
   const tr = clock.t; T.step(240);
   const raceNotes = musicVoices(tr).length;
   T.expect(raceNotes > menuNotes, '比赛音乐比菜单密：4 秒 ' + raceNotes + ' 个声音节点');
-  T.tap(T.L().items.swap, '换字'); T.step(20);
-  T.tap(T.L().stabs.rear, '后轮'); T.write('回');
-  T.expect(heard('swap').length > 0, '换字');
+  T.tap(T.L().items.swap, '重画'); T.step(20);
+  T.tap(T.L().stabs.rear, '后轮'); T.stroke(HAND.gear);
+  T.expect(heard('swap').length > 0, '重画换上');
   T.step(200);
   T.expect(watchFor('pickup', 1500), '捡道具');
   T.tap(T.L().items.ball, '球'); T.step(10);
   T.expect(heard('ball').length > 0, '套球');
   T.expect(watchFor('pop', 600), '球破');
   T.until(() => !s().effect(), 600);
-  s().items.skill = 1; T.step(1);
-  T.tap(T.L().items.skill, '技能'); T.step(10);
-  T.expect(heard('skill').length > 0, '技能');
+  s().gadgets.dash = 1; T.step(1);
+  T.tap(T.L().items.dash, '加力'); T.step(10);
+  T.expect(heard('skill').length > 0, '装置（加力）');
+
+  // 机关：闸门、断桥、浮桥、弹射板、吊桥、水箱各一声；同一种连着来只响一次
+  const PROPS = { gateOpen: 'gate', gateClose: 'gate', bridgeBroke: 'crack', pontoonSink: 'fill', springFire: 'spring', bridgeDown: 'gate', tankFull: 'fill' };
+  for (const type of Object.keys(PROPS)) {
+    const n = heard(PROPS[type]).length, v = T.calls.vibrate;
+    s().events.push({ type: 'prop', prop: { type, id: 't', t: s().time } }); T.step(1);
+    T.expect(heard(PROPS[type]).length === n + 1, '机关 ' + type + '：' + PROPS[type] + (T.calls.vibrate > v ? '，震一下' : ''));
+    if (type === 'bridgeBroke') T.expect(G.toasts.some(t => t.s === '桥断了'), '断桥有提示');
+  }
+  const nc = heard('crack').length;
+  s().events.push({ type: 'prop', prop: { type: 'bridgeBroke', id: 't', t: s().time } }); T.step(1);
+  T.expect(heard('crack').length === nc, '同一种机关连着来不重复响');
 
   // 暂停：音乐压小，继续后恢复
   T.tap(T.L().pause, '暂停');
@@ -140,7 +154,7 @@ function main() {
   T.tap(T.S().menu.L.resume, '继续'); T.step(2);
   T.expect(!bus().ducked && bus().musicBus.gain.value > 0.4, '继续后音乐恢复（' + bus().musicBus.gain.value.toFixed(3) + '）');
 
-  const stampsBefore = heard('stamp').length;   // 写出新技能字时的庆祝也会盖章，只数结算页的
+  const stampsBefore = heard('stamp').length;
   T.expect(T.toScene('result', 60 * 150), '到终点');
   T.expect(heard('win').length === 1, '过关');
   T.expect(!bus().musicOn, '结算时音乐停下，让过关的声音出来');
@@ -160,10 +174,9 @@ function main() {
   T.toScene('result');
 
   console.log('== 弹跳、重落地、翻车扶正');
-  G.go('play', { level: 0, picks: { rear: '十', body: '山', front: '跳' } }); T.toScene('play');
+  G.go('play', { level: 0, picks: CAR }); T.toScene('play');
   T.step(60);
-  s().items.skill = 1; T.step(1);
-  T.tap(T.L().items.skill, '技能'); T.step(5);
+  T.tap(T.L().items.jump, '弹跳'); T.step(5);
   T.expect(heard('jump').length > 0, '弹跳');
   T.expect(watchFor('thud', 300), '重落地（' + (heard('thud')[0] ? '轻重 ' + heard('thud')[0].arg.toFixed(2) : '') + '）');
   // 跳完可能真的翻过一次车（粒子和碰撞有随机性），只看扶正这一下多出来的一声
@@ -175,13 +188,13 @@ function main() {
   // 第二关换成固定的水关，不受关卡调整影响
   const L1 = require('../js/core/levels.js')[1];
   Object.assign(L1, { items: {}, timeLimit: 300, segments: [{ t: 'flat', len: 8 }, { t: 'water', w: 14, d: 1.2 }, { t: 'flat', len: 20 }] });
-  G.go('play', { level: 1, picks: { rear: '十', body: '口', front: '十' } }); T.toScene('play');
+  G.go('play', { level: 1, picks: CAR }); T.toScene('play');
   T.expect(watchFor('splash', 60 * 30), '入水（轻重 ' + (heard('splash')[0] ? heard('splash')[0].arg.toFixed(2) : '?') + '）');
   T.step(120);
   T.expect(heard('splash').length === 1, '泡在水里不会一直响');
 
   console.log('== 每种音效都建了声音节点，接在音效总线上');
-  const want = ['tap', 'brush', 'recog', 'swap', 'pickup', 'ball', 'pop', 'skill', 'jump', 'splash', 'thud', 'flip', 'win', 'lose', 'star', 'stamp'];
+  const want = ['tap', 'brush', 'part', 'swap', 'pickup', 'ball', 'pop', 'skill', 'jump', 'splash', 'thud', 'flip', 'win', 'lose', 'star', 'stamp', 'gate', 'crack', 'spring', 'fill'];
   T.expect(want.every(n => bus().names.includes(n)), '音效表里有全部 ' + want.length + ' 种');
   for (const n of want) {
     const p = heard(n).find(x => x.voices.length);
@@ -201,9 +214,9 @@ function main() {
   G.audio.play('win'); G.audio.play('splash', 1); G.sfx('tap');
   T.tap(T.L().back, '返回'); T.toScene('levels');
   T.tap(T.L().lv0, '第一关'); T.toScene('setup');
-  T.tap(T.L().tabs.body, '车身'); T.write('口');
+  T.tap(T.L().tabs.body, '车身'); T.stroke(HAND.hull);
   const n1 = ac.log.starts.filter(v => reaches(v, bus().sfxBus)).length;
-  T.expect(n1 === n0, '关掉以后按钮、写字、过关都不再建音效节点');
+  T.expect(n1 === n0, '关掉以后按钮、画线、过关都不再建音效节点');
 
   console.log('== 关掉音乐');
   T.step(60);
