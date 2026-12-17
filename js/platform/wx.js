@@ -18,7 +18,7 @@ function createPlatform() {
   wx.onTouchEnd(e => listeners.forEach(f => f('end', conv(e))));
   wx.onTouchCancel(e => listeners.forEach(f => f('end', conv(e))));
 
-  let shareTitle = '写一个字，造一辆车';
+  let shareTitle = require('../game/brand.js').share.default;
   if (wx.showShareMenu) wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage', 'shareTimeline'] });
   if (wx.onShareAppMessage) wx.onShareAppMessage(() => ({ title: shareTitle }));
   if (wx.onShareTimeline) wx.onShareTimeline(() => ({ title: shareTitle }));
@@ -50,6 +50,25 @@ function createPlatform() {
       else if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
     },
     audioContext,
+    // 图片：done(img)，失败 done(null)。src 是包内路径，如 'assets/ui/btn.png'
+    loadImage(src, done) {
+      if (!wx.createImage) { done(null); return; }
+      const img = wx.createImage();
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
+      img.src = src;
+    },
+    // 字体（只支持 ttf，基础库 2.1 起）：返回字体名，失败返回 null
+    loadFont(file) {
+      try { return (wx.loadFont && wx.loadFont(file)) || null; } catch (e) { return null; }
+    },
+    // 离屏画布：第一个以后 wx.createCanvas() 出来的都是离屏画布，可以 drawImage 到屏幕上
+    createOffscreen(w, h) {
+      const c = wx.createCanvas();
+      c.width = Math.max(1, Math.ceil(w));
+      c.height = Math.max(1, Math.ceil(h));
+      return c;
+    },
     // 设置右上角菜单里“转发”的标题；now 为 true 时直接拉起转发
     share(title, now) {
       shareTitle = title || shareTitle;

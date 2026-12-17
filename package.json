@@ -4,7 +4,8 @@
   "description": "写字造车：微信小游戏。运行游戏不需要 npm；这里的依赖只给 tools/ 里的测试工具用",
   "scripts": {
     "sim": "node tools/sim.js",
-    "ui": "node tools/ui-test.js"
+    "ui": "node tools/ui-test.js",
+    "assets": "node tools/make-assets.js"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^0.1.0"

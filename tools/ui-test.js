@@ -12,16 +12,40 @@ const path = require('path');
 
 function harness(opt) {
   opt = opt || {};
-  const { createCanvas } = require('@napi-rs/canvas');
+  const { createCanvas, Image, GlobalFonts } = require('@napi-rs/canvas');
+  const root = path.join(__dirname, '..');
   const W = opt.W || 375, H = opt.H || 812, DPR = opt.dpr || 2;
   const out = opt.out || 'shots';
   fs.mkdirSync(out, { recursive: true });
   const canvas = createCanvas(W * DPR, H * DPR);
   const ctx = canvas.getContext('2d');
   const touchCb = {}, store = {}, calls = { vibrate: 0, share: [] };
+  let screenMade = false;
   global.wx = {
     getWindowInfo: () => ({ windowWidth: W, windowHeight: H, pixelRatio: DPR, safeArea: H > 700 ? { top: 44, bottom: H - 34 } : { top: 20, bottom: H } }),
-    createCanvas: () => ({ getContext: () => ctx, set width(v) {}, set height(v) {} }),
+    // 第一次是屏幕画布，之后都是离屏画布
+    createCanvas: () => {
+      if (!screenMade) { screenMade = true; return { getContext: () => ctx, set width(v) {}, set height(v) {} }; }
+      return createCanvas(1, 1);
+    },
+    // 图片同步载入（测试是同步跑的，等不到异步回调）
+    createImage: () => {
+      const img = new Image(), set = Object.getOwnPropertyDescriptor(Image.prototype, 'src').set;
+      Object.defineProperty(img, 'src', {
+        set(p) {
+          let ok = true;
+          try { set.call(img, fs.readFileSync(path.join(root, p))); } catch (e) { ok = false; }
+          const cb = ok && img.width ? img.onload : img.onerror;
+          img.onload = img.onerror = null;
+          if (cb) cb();
+        },
+      });
+      return img;
+    },
+    loadFont: file => {
+      const fam = 'f_' + path.basename(file, path.extname(file)).replace(/\W/g, '_');
+      try { return GlobalFonts.registerFromPath(path.join(root, file), fam) ? fam : null; } catch (e) { return null; }
+    },
     onTouchStart: f => { touchCb.start = f; }, onTouchMove: f => { touchCb.move = f; },
     onTouchEnd: f => { touchCb.end = f; }, onTouchCancel: f => { touchCb.cancel = f; },
     showShareMenu() {}, onShareAppMessage() {}, onShareTimeline() {},
@@ -32,7 +56,6 @@ function harness(opt) {
   };
   global.requestAnimationFrame = () => {};
   // 每次新建都重新加载游戏模块，免得几次测试之间共享状态
-  const root = path.join(__dirname, '..');
   for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(root, 'js'))) delete require.cache[k];
   const { createPlatform } = require('../js/platform/wx.js');
   const { createGame } = require('../js/game/main.js');
@@ -77,10 +100,37 @@ function harness(opt) {
   return T;
 }
 
+// 测试用的固定关卡：默认流程把它放在第一关的位置，关卡怎么改都不影响界面测试。
+// 开局带一个换字，路上有一个球，「山」车身 + 「飞」前轮能跑到终点。没有 teach，不触发新手引导。
+const TEST_LEVEL = {
+  name: '测试', tip: '界面测试用的关卡',
+  start: { front: '十', rear: '十', body: '一' },
+  items: { swap: 1 },
+  targetTime: 40, targetRain: 30, timeLimit: 90,
+  segments: [
+    { t: 'flat', len: 14 },
+    { t: 'slope', len: 12, rise: 2.5 },
+    { t: 'flat', len: 8, rain: true, pickup: 'ball' },
+    { t: 'flat', len: 10, rain: true },
+    { t: 'slope', len: 12, rise: -2.5 },
+    { t: 'pit', w: 2, d: 0.9 },
+    { t: 'flat', len: 8 },
+    { t: 'steps', n: 2, h: 0.6, w: 3 },
+    { t: 'flat', len: 12 },
+  ],
+};
+// 把第一关换成测试关（在 harness() 之后调用；改的是游戏正在用的那份关卡表）
+function useTestLevel() {
+  const L0 = require('../js/core/levels.js')[0];
+  for (const k of Object.keys(L0)) if (!['chapter', 'index', 'id'].includes(k)) delete L0[k];
+  Object.assign(L0, JSON.parse(JSON.stringify(TEST_LEVEL)));
+}
+
 // 默认流程：标题 → 选关 → 备车（写字、技能字表）→ 出发 → 换字 → 捡球用球 → 技能 → 结算 → 改字
 function defaultFlow(H, out) {
   console.log('== 屏幕高度 ' + H);
   const T = harness({ H, out });
+  useTestLevel();
   T.expect(T.toScene('title', 2000), '加载完进入标题');
   T.shot('01-title');
   T.tap(T.L().start, '开始'); T.expect(T.toScene('levels'), '进入选关');
@@ -137,4 +187,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { harness, defaultFlow };
+module.exports = { harness, defaultFlow, useTestLevel, TEST_LEVEL };

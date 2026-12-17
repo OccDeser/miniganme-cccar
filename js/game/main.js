@@ -6,11 +6,13 @@
 //   touch(type, t)     原始触摸，返回 true 表示自己处理了（可选，写字板用）
 //   tap(x, y)          点了一下
 //   L                  当前画面里可点的区域（测试用）
-// 场景之间通过 G 共享：画布、尺寸、平台、识别器、声音、存档、提示、切换场景。
+// 场景之间通过 G 共享：画布、尺寸、平台、识别器、声音、素材、存档、提示、切换场景。
+// 画界面统一用 ui.js 的部件（按钮、面板、印章、图标、背景），别在场景里自己画花样，这样换素材只改一处。
 const glyphs = require('../core/glyphs.js');
 const { createRecognizer } = require('../core/recognizer.js');
 const { createState } = require('./state.js');
 const { createAudio } = require('./audio.js');
+const { createAssets } = require('./assets.js');
 const { COLOR } = require('./draw.js');
 
 const SCENES = {
@@ -34,6 +36,7 @@ function createGame(P) {
     rec: createRecognizer(glyphs),
     state,
     audio: createAudio(P, state.settings),
+    assets: createAssets(P),   // 图片和字体，G.assets.img('ui/名字')
     toasts: [],
     press: null,          // 正按着的点（非写字的触摸），按钮画成按下的样子
     scenes: {},

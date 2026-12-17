@@ -1,17 +1,43 @@
-// 各个场景共用的界面部件：按钮（按下有反馈）、地形进度条、候选字、部位卡片、提示文字
+// 各个场景共用的界面部件。场景里只调用这些，不自己画花样，换素材只改这里。
+//   btn(G, b, label, opt)        按钮，按下有反馈。opt.kind: 'ink' 墨色（默认）| 'red' 朱红主按钮 | 'paper' 浅色次按钮 | 'ghost' 只有边框
+//                                 opt.size 字号, opt.icon 图标名（画在字左边）, opt.disabled 变灰
+//   bg(G, kind)                   整屏背景：'paper' 宣纸（默认）| 'title' 标题页山水 | 'scroll' 卷轴
+//   panel(ctx, b, opt)            面板/卡片：opt.kind 'paper'（默认）| 'scroll' 卷轴装裱 | 'ink' 深色 | 'slot' 凹进去的格子；opt.on 选中
+//   heading(ctx, s, x, y, size, color, align)   书法字体的标题
+//   seal(ctx, s, x, y, size, opt) 朱红印章，1–4 个字，(x, y) 是中心；opt.round 圆印；opt.white 白文（红底白字，默认）/ 朱文
+//   icon(ctx, name, x, y, size, opt)   图标，(x, y) 是中心；名字见 ICONS；opt.color
+//   stars(ctx, n, max, x, y, size, opt) 星级，(x, y) 是中心；opt.t 每颗星出现的动画进度（数组，0–1）
+//   overlay(G, a)                 弹窗底下把整屏压暗
+//   drawStrip / drawCands / drawRoleCard / drawToasts  比赛和备车专用的部件
 const glyphs = require('../core/glyphs.js');
 const { ROLE_NAME } = require('../core/session.js');
 const { SKILLS, skillOf } = require('../core/skills.js');
 const { buildShape } = require('../core/shape.js');
-const { COLOR, text, glyph, roundRect, hit } = require('./draw.js');
+const { COLOR, font, text, glyph, roundRect, hit } = require('./draw.js');
+
+// 图标名 → 没有图片素材时的替代字
+const ICONS = {
+  swap: '换', ball: '球', skill: '技',
+  fly: '飞', dash: '速', jump: '跳', float: '浮', steady: '稳', grow: '大',
+  star: '★', lock: '锁', pause: 'Ⅱ', back: '‹', next: '›', close: '×', play: '▶', retry: '↻', home: '⌂',
+  sound: '音', music: '乐', vibrate: '振', share: '享', book: '帖', endless: '∞', daily: '日', settings: '设',
+  rain: '雨', flag: '旗', clock: '时', ruler: '尺',
+};
 
 const TINT = { up: '#b08d57', down: '#c9b27f', hills: '#a3906a', steps: '#7d6a4f', pit: '#5a4632', water: '#5b8fbf' };
 
 const levelTitle = def => (def.id ? def.id + ' ' + def.name : def.name);
 
 // 按钮：G.press 是当前按住的点，按住时按钮稍微变暗下沉
+const KIND = {
+  ink: { fill: COLOR.ink, color: COLOR.paper },
+  red: { fill: COLOR.red, color: '#fff' },
+  paper: { fill: COLOR.panel, color: COLOR.ink, line: 'rgba(0,0,0,0.25)' },
+  ghost: { fill: 'rgba(0,0,0,0)', color: COLOR.ink, line: COLOR.ink, flat: true },
+};
 function btn(G, b, label, opt) {
-  opt = opt || {};
+  opt = Object.assign({}, KIND[(opt && opt.kind) || 'ink'], opt || {});
+  if (opt.disabled) { opt.fill = 'rgba(0,0,0,0.12)'; opt.color = 'rgba(0,0,0,0.35)'; opt.line = null; }
   const down = G.press && hit(b, G.press.x, G.press.y);
   const ctx = G.ctx, dy = down ? 2 : 0;
   if (!opt.flat) {
@@ -22,7 +48,68 @@ function btn(G, b, label, opt) {
   ctx.fillStyle = opt.fill || COLOR.ink; ctx.fill();
   if (down) { ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fill(); }
   if (opt.line) { ctx.strokeStyle = opt.line; ctx.lineWidth = 2; ctx.stroke(); }
+  if (opt.icon) {
+    const s = opt.size || 18;
+    ctx.font = font(s, opt.bold);
+    const tw = label ? ctx.measureText(label).width : 0, x0 = b.x + b.w / 2 - (tw + s * 1.2) / 2;
+    icon(ctx, opt.icon, x0 + s * 0.5, b.y + b.h / 2 + dy, s, { color: opt.color });
+    if (label) text(ctx, label, x0 + s * 1.2, b.y + b.h / 2 + dy, s, opt.color || COLOR.paper, 'left', opt.bold);
+    return;
+  }
   text(ctx, label, b.x + b.w / 2, b.y + b.h / 2 + dy, opt.size || 18, opt.color || COLOR.paper, 'center', opt.bold);
+}
+
+function bg(G, kind) {
+  G.ctx.fillStyle = kind === 'scroll' ? COLOR.paperDark : COLOR.paper;
+  G.ctx.fillRect(0, 0, G.W, G.H);
+}
+
+function panel(ctx, b, opt) {
+  opt = opt || {};
+  const kind = opt.kind || 'paper';
+  roundRect(ctx, b.x, b.y, b.w, b.h, opt.r == null ? 12 : opt.r);
+  ctx.fillStyle = kind === 'ink' || opt.on ? COLOR.ink : kind === 'slot' ? 'rgba(0,0,0,0.06)' : COLOR.panel;
+  ctx.fill();
+  if (kind === 'scroll') { ctx.strokeStyle = COLOR.inkSoft; ctx.lineWidth = 2; ctx.stroke(); }
+}
+
+function heading(ctx, s, x, y, size, color, align) {
+  text(ctx, s, x, y, size, color || COLOR.ink, align || 'center', true, 'title');
+}
+
+function seal(ctx, s, x, y, size, opt) {
+  opt = opt || {};
+  const white = opt.white !== false;
+  ctx.save();
+  if (opt.alpha != null) ctx.globalAlpha *= opt.alpha;
+  if (opt.round) { ctx.beginPath(); ctx.arc(x, y, size / 2, 0, Math.PI * 2); } else roundRect(ctx, x - size / 2, y - size / 2, size, size, size * 0.08);
+  if (white) { ctx.fillStyle = COLOR.red; ctx.fill(); } else { ctx.strokeStyle = COLOR.red; ctx.lineWidth = Math.max(1.5, size * 0.06); ctx.stroke(); }
+  const n = s.length, fs = n === 1 ? size * 0.62 : size * 0.4;
+  const pos = n === 1 ? [[0, 0]] : n === 2 ? [[0, -0.22], [0, 0.22]] : n === 3 ? [[0.22, 0], [-0.22, -0.22], [-0.22, 0.22]] : [[0.22, -0.22], [0.22, 0.22], [-0.22, -0.22], [-0.22, 0.22]];
+  for (let i = 0; i < n; i++) text(ctx, s[i], x + pos[i][0] * size, y + pos[i][1] * size, fs, white ? '#fff' : COLOR.red, 'center', true, 'title');
+  ctx.restore();
+}
+
+function icon(ctx, name, x, y, size, opt) {
+  opt = opt || {};
+  text(ctx, ICONS[name] || '?', x, y, size * 0.8, opt.color || COLOR.ink, 'center', true);
+}
+
+function stars(ctx, n, max, x, y, size, opt) {
+  opt = opt || {};
+  for (let i = 0; i < max; i++) {
+    const t = opt.t ? Math.max(0, Math.min(1, opt.t[i] == null ? 1 : opt.t[i])) : 1;
+    const cx = x + (i - (max - 1) / 2) * size * 1.15;
+    ctx.save();
+    ctx.globalAlpha *= i < n ? t : 1;
+    text(ctx, '★', cx, y, size * (i < n ? 0.8 + 0.4 * (1 - t) : 0.8), i < n ? COLOR.red : 'rgba(0,0,0,0.15)', 'center');
+    ctx.restore();
+  }
+}
+
+function overlay(G, a) {
+  G.ctx.fillStyle = 'rgba(20,18,15,' + (a == null ? 0.45 : a) + ')';
+  G.ctx.fillRect(0, 0, G.W, G.H);
 }
 
 // 进度条：地形颜色、雨区、道具箱；prog 为 0–1 或 null；maxX 只画前面这么长（无尽模式用）
@@ -111,4 +198,4 @@ function roleRow(W, y, h) {
   return { rear: r[0], body: r[1], front: r[2] };
 }
 
-module.exports = { TINT, levelTitle, btn, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow, ROLE_NAME };
+module.exports = { TINT, ICONS, levelTitle, btn, bg, panel, heading, seal, icon, stars, overlay, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow, ROLE_NAME };

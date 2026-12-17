@@ -1,5 +1,10 @@
 // 画图小工具
-const FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
+const SYS_FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
+// 字体分两种用途：body 正文、title 标题和按钮（书法字体）。
+// 素材加载完后 assets.js 调 setFonts({ body: 字体名, title: 字体名 })；没加载到就用系统字体
+const FACES = { body: SYS_FONT, title: SYS_FONT };
+function setFonts(f) { for (const k in f) if (f[k]) FACES[k] = '"' + f[k] + '",' + SYS_FONT; }
+function hasFont(face) { return FACES[face] !== SYS_FONT; }
 
 const COLOR = {
   paper: '#f4eddc',
@@ -16,7 +21,8 @@ const COLOR = {
   gold: '#d19a2a',
 };
 
-function font(size, bold) { return (bold ? 'bold ' : '') + size + 'px ' + FONT; }
+// face: 'body'（默认）或 'title'
+function font(size, bold, face) { return (bold ? 'bold ' : '') + size + 'px ' + (FACES[face || 'body'] || SYS_FONT); }
 
 function roundRect(ctx, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
@@ -29,8 +35,8 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function text(ctx, s, x, y, size, color, align, bold) {
-  ctx.font = font(size, bold);
+function text(ctx, s, x, y, size, color, align, bold, face) {
+  ctx.font = font(size, bold, face);
   ctx.fillStyle = color || COLOR.ink;
   ctx.textAlign = align || 'center';
   ctx.textBaseline = 'middle';
@@ -85,4 +91,4 @@ function button(ctx, b, label, opt) {
 
 const hit = (b, x, y) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 
-module.exports = { COLOR, font, roundRect, text, glyph, drawShape, button, hit };
+module.exports = { COLOR, font, setFonts, hasFont, roundRect, text, glyph, drawShape, button, hit };
