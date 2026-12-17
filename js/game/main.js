@@ -3,13 +3,11 @@
 //   enter(args)        进入场景
 //   update(dt)         每帧更新（可选）
 //   draw()             画
-//   touch(type, t)     原始触摸，返回 true 表示自己处理了（可选，写字板用）
+//   touch(type, t)     原始触摸，返回 true 表示自己处理了（可选，画板、滑动列表用）
 //   tap(x, y)          点了一下
 //   L                  当前画面里可点的区域（测试用）
-// 场景之间通过 G 共享：画布、尺寸、平台、识别器、声音、素材、存档、提示、切换场景。
+// 场景之间通过 G 共享：画布、尺寸、平台、声音、素材、存档、提示、切换场景。
 // 画界面统一用 ui.js 的部件（按钮、面板、印章、图标、背景），别在场景里自己画花样，这样换素材只改一处。
-const glyphs = require('../core/glyphs.js');
-const { createRecognizer } = require('../core/recognizer.js');
 const { createState } = require('./state.js');
 const { createAudio } = require('./audio.js');
 const { createAssets } = require('./assets.js');
@@ -31,18 +29,17 @@ const FADE = 0.16;   // 淡出、淡入各多少秒
 
 function createGame(P) {
   const { ctx, W, H, dpr } = P;
-  setInkCanvas(P.createOffscreen ? (w, h) => P.createOffscreen(w, h) : null, dpr);   // 毛笔字贴图缓存
+  setInkCanvas(P.createOffscreen ? (w, h) => P.createOffscreen(w, h) : null, dpr);   // 零件材质的贴图缓存
   const state = createState(P);
   const G = {
     P, ctx, W, H, dpr,
     top: () => P.safeTop,
     bottom: () => H - (P.safeBottom || 0),
-    rec: createRecognizer(glyphs),
     state,
     audio: createAudio(P, state.settings),
     assets: createAssets(P),   // 图片和字体，G.assets.img('ui/名字')
     toasts: [],
-    press: null,          // 正按着的点（非写字的触摸），按钮画成按下的样子
+    press: null,          // 正按着的点（不是画线的触摸），按钮画成按下的样子
     scenes: {},
     scene: null, sceneName: '',
     toast(s, dur) { G.toasts.push({ s, t: dur || 1.6 }); if (G.toasts.length > 3) G.toasts.shift(); },

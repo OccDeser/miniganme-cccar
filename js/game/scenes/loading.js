@@ -1,15 +1,23 @@
-// 加载：载入图片和字体，分批预处理识别要用的数据，不卡画面。
+// 加载：载入图片和字体，顺便把预设零件的形状和水性分批算好（造车页的模板一打开就有，不卡画面）。
 // 背景图这时还没载入，画面全用代码画：深色底、logo、一道细进度条。
 const { COLOR, text } = require('../draw.js');
 const { logo, mono, rule } = require('../ui.js');
+const { wheelNames, bodyNames } = require('../../core/presets.js');
+const { traits } = require('../../core/traits.js');
+
+const WARM = wheelNames.map(n => [n, 'rear']).concat(bodyNames.map(n => [n, 'body']));
+const BATCH = 3;   // 每帧算几个预设
 
 module.exports = function createLoading(G) {
-  let done = false, grad = null;
+  let done = false, grad = null, warmed = 0;
   G.assets.start();
-  const progress = () => ((G.rec.isReady() ? 1 : G.rec.prepare(0)) * 0.7 + G.assets.progress() * 0.3);
+  const progress = () => (warmed / WARM.length) * 0.4 + G.assets.progress() * 0.6;
   return {
     update() {
-      if (!done && G.rec.prepare(12) >= 1 && G.assets.ready()) { done = true; G.go('title'); }
+      for (let i = 0; i < BATCH && warmed < WARM.length; i++, warmed++) {
+        try { traits(WARM[warmed][0], WARM[warmed][1]); } catch (e) { /* 算不了的模板，造车页里再说 */ }
+      }
+      if (!done && warmed >= WARM.length && G.assets.ready()) { done = true; G.go('title'); }
     },
     draw() {
       const { ctx, W, H } = G, p = progress();

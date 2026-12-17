@@ -7,11 +7,11 @@ module.exports = {
   tagline: '一笔造车',                  // 跟在英文后面的宣传语
   slogan: '画三笔，造一辆车',
   version: '0.2.0',
-  // 分享文案：{chars} 开局的三个零件，{dist} 距离，{time} 用时，{level} 关卡，{date} 每日挑战的日期
+  // 分享文案：{dist} 距离，{time} 用时，{level} 关卡，{date} 每日挑战的日期
   share: {
     default: '画三笔，造一辆车，看谁跑得远',
-    level: '我用「{chars}」造的车过了 {level}，你能画出更快的吗？',
-    endless: '我用「{chars}」造的车跑了 {dist} 米，你画什么能超过我？',
-    daily: '{date}每日挑战：我用「{chars}」跑了 {dist} 米，同一条路，你来试试？',
+    level: '我三笔画出的车 {time} 秒过了 {level}，你能画出更快的吗？',
+    endless: '我三笔画出的车跑了 {dist} 米，你画什么能超过我？',
+    daily: '{date}每日挑战：我三笔画出的车跑了 {dist} 米，同一条路，你来试试？',
   },
 };

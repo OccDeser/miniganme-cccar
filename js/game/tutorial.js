@@ -1,10 +1,9 @@
-// 新手引导、比赛中的一次性提示、发现装置的庆祝。
+// 新手引导和比赛中的一次性提示。
 //
-// 引导按关卡的 teach 字段走（'basics' 在备车页，'items' 在比赛里）。每一步：
-//   高亮框（其余压暗）+ 说明面板 + 推进条件（选中了车身、写出了字、点了出发……）。
+// 引导按关卡的 teach 字段走（'basics' 在造车页，'items' 在比赛里）。每一步：
+//   高亮框（其余压暗）+ 说明面板 + 推进条件（画了一笔、选中了车身、点了出发……）。
 //   高亮位置每帧从场景的 L 布局里取，不写死坐标。看过的引导记进 state.data.tut，面板上可以“跳过引导”。
-// 比赛里第一次遇到水、雨、道具箱，第一次能用某个道具，各给一句提示（不挡操作，只提示一次）。
-// 第一次把一个带装置的零件装上车：记进图纸，弹一张“发现装置”的卡片庆祝。
+// 比赛里第一次遇到水、雨、道具箱，第一次能用某个道具或装置，各给一句提示（不挡操作，只提示一次）。
 //
 // 场景里只加几行钩子（S 是场景对象，引导从 S.L 和场景暴露的状态里读）：
 //   const tut = createTutorial(G, 'setup' | 'play', S)
@@ -13,13 +12,13 @@
 //   touch(type, t)   if (tut.blocks(type, t)) return false   引导时高亮区外的触摸不交给画板
 //   tap(x, y) 开头   if (tut.tap(x, y)) return             引导自己的按钮、高亮区外的点击
 //   draw() 最后      tut.draw()
-//   tut.paused()     比赛场景：引导步骤进行中，比赛要暂停（画板照常识别）
-//   tut.discover(ch) 装上车一个零件；是第一次出现的装置就记进存档、庆祝，返回 true
-const glyphs = require('../core/glyphs.js');
+//   tut.ghost()      这一步要照着画的淡线（点列，米），画板画在零件下面；没有是 null
+//   tut.paused()     比赛场景：引导步骤进行中，比赛要暂停（画板照常能画）
 const { ROLES } = require('../core/session.js');
-const { SKILLS, ORDER, ITEM_ORDER, skillOf } = require('../core/skills.js');
-const { COLOR, font, text, glyph, roundRect, hit } = require('./draw.js');
-const { btn, panel, heading, mono, measure, icon, drawPart, ITEM_LABEL, ITEM_DESC } = require('./ui.js');
+const { SKILLS, ORDER } = require('../core/skills.js');
+const { WHEELS, BODIES } = require('../core/presets.js');
+const { COLOR, font, text, roundRect, hit } = require('./draw.js');
+const { btn, panel, mono, icon, ITEM_LABEL, ITEM_DESC } = require('./ui.js');
 
 const DIM = 0.62;          // 引导时压暗多少
 const HOLE_PAD = 6;        // 高亮框比目标大一圈
@@ -27,62 +26,52 @@ const HOLE_R = 6;          // 高亮框圆角
 const AHEAD = 7;           // 前方多少米以内算“遇到”
 const HINT_TIME = 4;       // 比赛提示显示几秒
 const HINT_MIN = 1.6;      // 至少显示几秒，之后有新的提示就换掉（免得排队排到错过）
-const STAMP = 0.22;        // 印章落下用几秒
-const CELE_TIME = 2.8;     // 庆祝提示显示几秒
 
 // ---- 引导脚本 ----
 // 每步：rect(L, S) 高亮的区域（可以是数组，取外框）；pass(L, S) 点击和画线能穿过去的区域（默认同 rect）；
 //   text 说明（字符串或 (S, run) => 字符串）；ok 有这个就显示按钮，点任意处进入下一步；
 //   done(S, run) 满足就进入下一步；tapDone 点到 pass 区域（场景照常处理）就进入下一步；
 //   （有 ok 的步骤默认不让点穿，要点穿就写 pass）
-//   tick(S, run) 每帧调用；end(S) 满足就提前结束整段引导；ghost 在画板里淡淡描出来照着画的样子
+//   tick(S, run) 每帧调用；end(S) 满足就提前结束整段引导；ghost 画板里淡淡描出来照着画的样子（点列，米）
 const noSwap = S => !S.session || !S.session.swap || S.session.state !== 'play';
 
 const SCRIPTS = {
-  // 1-1：认识三个部位 → 选车身 → 照着画车身 → 开口朝上能接雨 → 出发
+  // 1-1：三笔造车 → 画后轮 → 选车身 → 画车身 → 看数据单 → 出发
   basics: {
     scene: 'setup',
     steps: () => [
-      { rect: L => [L.preview, L.tabs.rear, L.tabs.front], ok: '知道了',
+      { rect: L => [L.stage, L.tabs.rear, L.tabs.body, L.tabs.front], ok: '知道了',
         text: '三笔造一辆车：后轮、车身、前轮各画一笔。车怎么跑，全看画出来的形状。' },
+      { rect: L => L.pad, ghost: WHEELS.circle, tick: S => S.select('rear'),
+        done: (S, run) => S.picks.rear !== run.data.rear,
+        text: '先画后轮：一笔画一个圈，回到起点再松手。封闭的圈里是气舱，能浮。' },
       { rect: L => L.tabs.body, done: S => S.selected === 'body',
-        text: '先点「车身」，选中要画的部位。' },
-      { rect: (L, S) => (S.pad.cands.length ? [L.cands, L.pad] : L.pad), pass: L => [L.pad].concat(L.cands), ghost: '山',
-        tick(S, run) {
-          const d = run.data, c = S.pad.cands;
-          if (d.cands === undefined) d.cands = c;
-          if (c !== d.cands) { d.cands = c; d.writes = (d.writes || 0) + 1; d.miss = S.picks.body === '山' ? null : S.picks.body; }
-        },
-        done: (S, run) => S.picks.body === '山' || (run.data.writes >= 3 && S.picks.body !== run.data.start),
-        text: (S, run) => (run.data.miss
-          ? '和样子差得有点远，照着淡淡的线再画一次。'
-          : '照着淡淡的线，在画板上一笔画出车身。') },
-      { rect: L => L.preview, ok: '知道了',
-        text: S => (S.picks.body === '山'
-          ? '车身开口朝上，下雨时能接住雨水。接到的水也是重量。'
-          : '车身的形状决定浮沉、接雨和重心，旁边的数据单写着呢。') },
-      { rect: L => L.go, tapDone: true, text: '车造好了，点「出发」！' },
+        text: '再点「车身」。' },
+      { rect: L => L.pad, ghost: BODIES.cup,
+        done: (S, run) => S.picks.body !== run.data.body,
+        text: '一笔画出车身。开口朝上能接雨，接到的雨也算车重。' },
+      { rect: L => L.spec, ok: '知道了',
+        text: '数据单：整车多重、会浮还是会沉、能接多少雨、离地多高。画不顺手，下面的模板点一下就装上。' },
+      { rect: L => L.go, tapDone: true, text: '车造好了，点「出发」。' },
     ],
-    start: (S, run) => { run.data.start = S.picks.body; },
+    start: (S, run) => { run.data.rear = S.picks.rear; run.data.body = S.picks.body; },
   },
-  // 第一个讲道具的关：道具一览 → 点重画 → 选部位 → 画新零件 → 可以再画一次 → 完成。比赛暂停着教
+  // 第一个讲道具的关：道具一览 → 点重画 → 选部位 → 画新零件 → 还能再画一次、完成。比赛暂停着教
   items: {
     scene: 'play',
     when: S => S.session && S.session.state === 'play' && S.session.time > 0.8 && !S.session.busy() && S.L.items,
     steps(S) {
-      const steps = [{ rect: L => L.items && ITEM_ORDER.map(k => L.items[k]), ok: '知道了',
-        text: '下面三个是道具：重画、球、装置，点一下就用。用完了，路上的道具箱还能捡。' }];
+      const steps = [{ rect: L => L.items && Object.keys(L.items).map(k => L.items[k]), ok: '知道了',
+        text: '下面是道具：重画、球、装置，点一下就用。用完了，路上的箱子还能捡。' }];
       if (S.session.items.swap > 0) steps.push(
         { rect: L => L.items && L.items.swap, done: S => !!S.session.swap,
-          text: '点「重画」：比赛会慢下来，你可以重画一个零件。' },
+          text: '点「重画」：比赛会慢下来，可以重画一个零件。' },
         { rect: L => L.stabs && ROLES.map(r => L.stabs[r]), tapDone: true, end: noSwap,
           text: '先点要重画的部位，比如「车身」。' },
         { rect: L => L.pad, done: S => !!(S.session.swap && S.session.swap.applied), end: noSwap,
-          text: '在画板上一笔画出新零件，画完自动换上。封闭的形状能浮在水上。' },
-        { rect: L => L.cands, pass: L => L.cands, ok: '知道了', tapDone: true, end: noSwap,
-          text: '不满意？这一小会儿可以再画一次，不再扣道具。' },
-        { rect: L => L.done, tapDone: true, end: noSwap,
-          text: '换好了点「完成」，比赛恢复正常速度。' },
+          text: '在画板上一笔画出新零件，松手就换上。封闭的形状能浮在水上。' },
+        { rect: L => [L.pad, L.done], tapDone: true, end: noSwap,
+          text: '这一小会儿还能再画一次，不另扣道具。画好了点「完成」，比赛恢复正常速度。' },
       );
       return steps;
     },
@@ -112,21 +101,20 @@ const HINTS = [
     test: (S, s) => s.terrain.rains.find(z => ahead(z.x0, z.x1, s.phys.x())),
     target: (S, z) => stripRect(S, z.x0, z.x1),
     text: () => '要下雨了：车身开口朝上就能接雨，水会让车变重' },
-].concat(ITEM_ORDER.map(it => ({
+].concat(['swap', 'ball'].map(it => ({
   key: it,
   test: (S, s) => s.time > 3 && S.L.items && s.canUse(it) && it,
   target: S => S.L.items && S.L.items[it],
   gone: S => !!S.session.swap || !S.session.canUse(it),
   text: () => '「' + ITEM_LABEL[it] + '」能用了：' + ITEM_DESC[it],
-})));
-
-// 装置发现进度（装置还挂在技能字上，等一笔画的装置做好再换）
-const SKILL_TOTAL = ORDER.reduce((n, k) => n + Array.from(SKILLS[k].chars).length, 0);
-function skillProgress(chars) {
-  let found = 0;
-  for (const k of ORDER) for (const c of SKILLS[k].chars) if (chars.indexOf(c) >= 0) found++;
-  return { found, total: SKILL_TOTAL };
-}
+})), [{
+  // 装置：第一次有一种能用时提示一次
+  key: 'gadget',
+  test: (S, s) => s.time > 3 && S.L.items && ORDER.find(k => s.canUseGadget(k) && S.L.items[k]),
+  target: (S, k) => S.L.items && S.L.items[k],
+  gone: S => !!S.session.swap || S.session.busy(),
+  text: k => '「' + SKILLS[k].name + '」能用了：' + SKILLS[k].desc + '，用一次少一个',
+}]);
 
 // ---- 小工具 ----
 function union(list) {
@@ -153,8 +141,7 @@ function wrap(ctx, s, maxW, size) {
 }
 
 function createTutorial(G, sceneName, S) {
-  let run = null, pending = null, hint = null, cele = null, t = 0;
-  const queue = [];   // 排队的庆祝
+  let run = null, pending = null, hint = null, t = 0;
   const ui = {};      // 上一帧画出来的面板和按钮（点击用）
   const seen = () => G.state.data.tut || (G.state.data.tut = {});
   const mark = keys => { for (const k of keys) seen()[k] = 1; G.state.save(); };
@@ -181,17 +168,18 @@ function createTutorial(G, sceneName, S) {
 
   const T = {
     ui,
-    // 测试用：当前引导 { name, i, n }、提示 { key }、庆祝 { ch }
+    // 测试用：当前引导 { name, i, n }、提示 { key }
     get active() { return run && { name: run.name, i: run.i, n: run.steps.length }; },
     get hint() { return hint && { key: hint.key }; },
-    get cele() { return cele && { ch: cele.ch, kind: cele.kind }; },
 
     enter(def) {
-      run = null; pending = null; hint = null; cele = null; queue.length = 0;
+      run = null; pending = null; hint = null;
       const name = def && def.teach, sc = name && SCRIPTS[name];
       if (sc && sc.scene === sceneName && !seen()[name]) pending = name;
     },
     paused: () => !!run,
+    // 这一步要照着画的样子（点列，米），没有是 null
+    ghost() { const st = step(); return (st && st.ghost) || null; },
     skip() { finish(); G.sfx('tap'); },
 
     blocks(type, tc) {
@@ -216,11 +204,6 @@ function createTutorial(G, sceneName, S) {
 
     update(dt) {
       t += dt;
-      if (cele) {
-        cele.t += dt;
-        if (!cele.landed && cele.t >= STAMP) { cele.landed = true; G.sfx('stamp'); G.vibrate(true); }
-        if (cele.t > CELE_TIME) cele = queue.shift() || null;
-      }
       if (!run && pending && (!SCRIPTS[pending].when || SCRIPTS[pending].when(S))) start(pending);
       const st = step();
       if (st) {
@@ -235,21 +218,11 @@ function createTutorial(G, sceneName, S) {
       if (sceneName === 'play') updateHints(dt);
     },
 
-    discover(ch) {
-      const kind = skillOf(ch);
-      if (!kind || G.state.data.chars.indexOf(ch) >= 0) return false;
-      G.state.addChars([ch]);
-      const c = { ch, kind, t: 0, landed: false, found: skillProgress(G.state.data.chars).found };
-      if (cele) queue.push(c); else cele = c;
-      return true;
-    },
-
     draw() {
       if (sceneName === 'play' && (!S.session || S.session.state !== 'play')) return;
       ui.skip = ui.ok = ui.hint = null;
       if (step()) drawStep();
       else if (hint) drawHint();
-      if (cele) drawCele();
     },
   };
 
@@ -306,11 +279,7 @@ function createTutorial(G, sceneName, S) {
       ctx.closePath();
     }
     ctx.fill();
-    // 画板里淡淡的样子，照着画
-    if (st.ghost && L.pad) {
-      const p = L.pad, size = p.w - 40, strokes = glyphs.strokesOf(st.ghost);
-      if (strokes) glyph(ctx, strokes, p.x + p.w / 2, p.y + p.h / 2 - 62 * size / 1024, size, 'rgba(242,244,247,0.14)', Math.max(6, size * 0.05));
-    }
+    // 照着画的淡线由画板自己画（tut.ghost()），在高亮区里看得见
     if (hole) frame(ctx, hole, 0.7 + 0.3 * Math.sin(t * 5));
 
     // 说明面板：放在高亮区上面或下面，哪边地方大放哪边
@@ -367,36 +336,7 @@ function createTutorial(G, sceneName, S) {
     ui.hint = b;
   }
 
-  // 庆祝：一张“发现装置”的卡片，零件的小方标从大落到原大小
-  function drawCele() {
-    const { ctx, W } = G, L = S.L, c = cele, s = SKILLS[c.kind];
-    const anchor = sceneName === 'setup' ? L.preview : L.world && { x: 0, y: L.world.h * 0.18, w: W, h: L.world.h * 0.3 };
-    if (!anchor) return;
-    const w = Math.min(W - 40, 330), h = 96;
-    const shake = c.landed ? Math.sin(c.t * 70) * Math.max(0, 1 - (c.t - STAMP) / 0.18) * 3 : 0;
-    const b = { x: (W - w) / 2 + shake, y: anchor.y + anchor.h / 2 - h / 2, w, h };
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, c.t / 0.12, (CELE_TIME - c.t) / 0.35));
-    panel(ctx, b, { kind: 'solid', on: true });
-    // 零件方标：从 2.4 倍大落到原大小
-    const p = Math.min(1, c.t / STAMP), k = 1 + (1 - p * p) * 1.4, ss = 60, sx = b.x + 18 + ss / 2, sy = b.y + h / 2;
-    ctx.save();
-    ctx.globalAlpha *= p;
-    ctx.translate(sx, sy); ctx.scale(k, k); ctx.rotate(-0.08 * (1 - p));
-    roundRect(ctx, -ss / 2, -ss / 2, ss, ss, 4); ctx.fillStyle = 'rgba(242,194,48,0.14)'; ctx.fill();
-    ctx.strokeStyle = COLOR.accent; ctx.lineWidth = 1.5; ctx.stroke();
-    drawPart(ctx, c.ch, null, 0, 0, ss * 0.7);
-    icon(ctx, 'skill', ss / 2 - 8, -ss / 2 + 8, 12, { color: COLOR.accent, fill: true });
-    ctx.restore();
-    const tx = sx + ss / 2 + 16;
-    heading(ctx, '发现装置', tx, b.y + 24, 19, COLOR.accent, 'left');
-    text(ctx, s.name + ' · ' + s.desc, tx, b.y + 50, 13, COLOR.text, 'left');
-    mono(ctx, c.found + '/' + SKILL_TOTAL, tx, b.y + 74, 12, COLOR.sub, 'left');
-    text(ctx, '已发现 · 记进图纸了', tx + measure(ctx, c.found + '/' + SKILL_TOTAL, 12, 'mono') + 6, b.y + 74, 11, COLOR.sub, 'left');
-    ctx.restore();
-  }
-
   return T;
 }
 
-module.exports = { createTutorial, skillProgress, SKILL_TOTAL, SCRIPTS, HINTS };
+module.exports = { createTutorial, SCRIPTS, HINTS };

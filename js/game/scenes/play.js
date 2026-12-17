@@ -1,11 +1,14 @@
-// 比赛：上面是路（顶栏：暂停、关卡号、进度、用时；左边车重读数，右边前方地形），下面是三个部位卡和三个道具（重画、球、装置）。
-// 开局在顶上放一张关卡介绍卡（关名、提示、三颗星各要什么），几秒后淡出。用“重画”时下面变成画板，游戏慢放。
+// 比赛：上面是路（顶栏：暂停、关卡号、进度、用时；左边车重读数和浮沉标，右边前方地形），
+// 下面是三个部位卡（车上现在的三个零件）和一排道具：重画、球，每种装置一个（喷射、加力、弹跳……）。
+// 开局在顶上放一张关卡介绍卡（关名、提示、三颗星各要什么），几秒后淡出。
+// 用“重画”时下面变成画板，比赛慢放：先点要重画的部位，一笔画完就换上，之后一小会儿还能再画一次。
 const { createSession, ROLES, ROLE_NAME } = require('../../core/session.js');
-const { SKILLS, ITEM_ORDER, skillOf } = require('../../core/skills.js');
+const { SKILLS, ORDER } = require('../../core/skills.js');
 const C = require('../../core/config.js');
 const { COLOR, text, hit } = require('../draw.js');
-const { btn, panel, heading, mono, measure, fit, icon, rule, drawStrip, drawCands, partCard, drawToasts, row, roleRow, weightGauge, starReqs, ITEM_LABEL, ITEM_ICON } = require('../ui.js');
+const { btn, panel, heading, mono, measure, fit, icon, rule, drawStrip, partCard, drawToasts, row, roleRow, weightGauge, floatBadge, partFacts, starReqs, inkBar, ITEM_LABEL, ITEM_ICON } = require('../ui.js');
 const { createPad } = require('../pad.js');
+const P = require('../parts.js');
 const { createWorldView } = require('../world-view.js');
 const { runOf, again } = require('../modes.js');
 const { ENDLESS_STUCK_END } = require('../../core/endless.js');
@@ -14,32 +17,59 @@ const { createCarWatch } = require('../events.js');
 const { createTutorial } = require('../tutorial.js');
 
 const ease = x => x * x * (3 - 2 * x);
-const INTRO_T = 3.6;   // 开局介绍卡停留多久（秒）
+const INTRO_T = 3.6;     // 开局介绍卡停留多久（秒）
+const PROP_GAP = 2.5;    // 同一种机关提示至少隔几秒（真实时间）
+const COMPACT = 5;       // 道具按钮这么多个起，换成上图标、下名字的窄按钮
 
-// 车重读数：{ kg 整车含水, water 水的千克, cap 车身凹槽装满的千克数, drops 车里的水粒子数 }（物理引擎里的质量和粒子数）
-const weightOf = s => s.weight();
+// 机关的事：提示、音效（参数）、震动（0 不震、1 轻、2 重）。没有 toast 的只出声
+const PROP_FX = {
+  gateOpen: { toast: '闸门开了', sfx: 'gate', vib: 1 },
+  gateClose: { sfx: 'gate', arg: true },
+  bridgeBroke: { toast: '桥断了', sfx: 'crack', vib: 2 },
+  pontoonSink: { toast: '浮桥被压沉了', sfx: 'fill', vib: 1 },
+  springFire: { toast: '弹射', sfx: 'spring', vib: 1 },
+  bridgeDown: { toast: '吊桥放下了', sfx: 'gate', arg: true, vib: 1 },
+  tankFull: { toast: '水箱满了', sfx: 'fill' },
+};
+
+// 旧关卡、无尽之路里的“技能”道具（items.skill、pickup: 'skill'，没写是哪种装置）：按位置挑一种装置换上，
+// 不然捡到了也用不了。关卡都改成写装置种类（gadgets、pickup: 'jump'）以后这里就用不到了
+const legacyGadget = x => ORDER[Math.floor(Math.max(0, x) / 7) % ORDER.length];
 
 module.exports = function createPlay(G) {
-  let session = null, wv = null, run = null, level = -1, def = null, picks = null;
-  let selected = 'front', skillPick = false, swapAnim = 0, resultDelay = 0, bottomGrad = null, gradKey = '', intro = 0;
+  let session = null, wv = null, run = null, level = -1, def = null, picks = null, stats = null;
+  let selected = 'body', swapAnim = 0, resultDelay = 0, bottomGrad = null, gradKey = '', intro = 0;
+  let gadgetKinds = [], propLast = {};
 
-  const pad = createPad(G, ch => {
-    if (!session || !session.swap) return;
-    const r = session.swapWrite(ch);
-    if (r === 'invalid') G.toast('这个零件没法用');
+  // 重画：抬手就把这一笔交给 session（第一笔扣一个道具，之后一小会儿内再画不扣）
+  const pad = createPad(G, (spec, info) => {
+    const s = session;
+    if (!s || !s.swap || s.state !== 'play') return;
+    if (!spec || !P.shapeOf(spec, s.swap.role)) { G.toast(info.len < 0.05 ? '按住拖动，一笔画出' + ROLE_NAME[s.swap.role] : '太短了，至少画 ' + C.MIN_STROKE + ' 米'); return; }
+    const r = s.swapWrite(spec);
+    if (r === 'invalid') G.toast('这一笔装不上，再画一次');
+    else if (r === 'closed') G.toast('重画的时间过了');
   });
 
   // 暂停菜单（js/game/pause.js）和入水、落地、扶正的音效（js/game/events.js）
   const menu = createPause(G, {
     session: () => session, pad,
-    retry: () => G.go('play', { level, picks }),
-    edit: () => G.go('setup', { level }),
-    quit: () => G.go('levels'),
+    retry: () => G.go('play', Object.assign(again(run), { picks })),
+    edit: () => G.go('setup', again(run)),
+    quit: () => (run.endless ? G.go('title') : G.go('levels', { level })),
   });
   const watch = createCarWatch(G);
 
   // 下面一块的高度：部位卡 + 道具 + 状态一行
-  const hud = tall => ({ card: tall ? 72 : 64, item: tall ? 48 : 44 });
+  const hud = tall => ({ card: tall ? 72 : 64, item: tall ? 50 : 46 });
+
+  // 道具一排：重画、球，再是这一局有过的装置（用完了按钮还在，灰掉）；一种装置都没有就放一个灰的“装置”
+  function itemKeys() {
+    const s = session;
+    for (const k of ORDER) if (s.gadgets[k] > 0 && gadgetKinds.indexOf(k) < 0) gadgetKinds.push(k);
+    const g = ORDER.filter(k => gadgetKinds.indexOf(k) >= 0);
+    return ['swap', 'ball'].concat(g.length ? g : ['gadget']);
+  }
 
   function layout() {
     const { W } = G, t = G.top(), btm = G.bottom(), tall = btm - t > 700, h = hud(tall);
@@ -54,45 +84,67 @@ module.exports = function createPlay(G) {
       weight: { x: bar.x, y: bar.y + bar.h + 6, w: 118, h: 42 },
     };
     if (session && session.swap) {
-      const candY = worldH + 66;
-      pad.layout(candY + 48, btm - 10);
+      // 重画：三个部位 → 画板 → 墨水和“完成”
+      const sh = tall ? 50 : 44, stabs = roleRow(W, worldH + 8, sh);
+      const dh = 40, dy = btm - 10 - dh;
+      const area = { x: 12, y: worldH + 8 + sh + 8, w: W - 24, h: dy - 8 - (worldH + 8 + sh + 8) };
+      const pr = pad.layout(area, session.swap.role);
+      const done = { x: W - 12 - 112, y: dy, w: 112, h: dh };
       return Object.assign(base, {
-        stabs: roleRow(W, worldH + 8, 50), cands: row(6, 12, candY, W - 24, 40, 6),
-        pad: pad.rect, clear: pad.clear, done: { x: pad.rect.x + 8, y: pad.rect.y + 8, w: 64, h: 30 },
+        stabs, pad: pr, done,
+        ink: { x: 14, y: dy + dh / 2 - 9, w: Math.min(220, done.x - 14 - 16), h: 18 },
       });
     }
-    const iy = worldH + 10 + h.card + 8, items = {};
-    row(3, 12, iy, W - 24, h.item, 8).forEach((b, i) => { items[ITEM_ORDER[i]] = b; });
-    return Object.assign(base, { tiles: roleRow(W, worldH + 10, h.card), items, status: { x: 12, y: iy + h.item + 8, w: W - 24, h: 22 } });
+    const iy = worldH + 10 + h.card + 8, keys = itemKeys(), items = {};
+    row(keys.length, 12, iy, W - 24, h.item, keys.length >= COMPACT ? 6 : 8).forEach((b, i) => { items[keys[i]] = b; });
+    return Object.assign(base, { tiles: roleRow(W, worldH + 10, h.card), items, compact: keys.length >= COMPACT, status: { x: 12, y: iy + h.item + 8, w: W - 24, h: 22 } });
   }
 
-  function useItem(it) {
+  function useItem(key) {
     const s = session;
-    if (s.items[it] <= 0) { G.toast('没有「' + ITEM_LABEL[it] + '」了，路上的道具箱能捡'); return; }
+    if (key === 'gadget') { G.toast('还没有装置，路上的装置箱里能捡到'); return; }
+    const gadget = !!SKILLS[key], name = gadget ? SKILLS[key].name : ITEM_LABEL[key];
+    if ((gadget ? s.gadgets[key] : s.items[key]) <= 0) { G.toast(gadget ? '「' + name + '」用完了' : '没有「' + name + '」了，路上的道具箱能捡'); return; }
     if (s.busy()) { G.toast('等这个道具用完再用'); return; }
-    if (it === 'swap') { pad.reset(); s.beginSwap(selected); return; }
-    if (it === 'ball') { s.useBall(); return; }
-    const roles = s.skillRoles();
-    if (!roles.length) { G.toast('车上没有能启动的装置'); return; }
-    if (roles.length === 1) s.useSkill(roles[0]);
-    else { skillPick = true; G.toast('点一个零件，启动它的装置', 1.5); }
+    if (key === 'swap') { pad.reset(); s.beginSwap(selected); return; }
+    if (key === 'ball') { s.useBall(); return; }
+    if (!s.useGadget(key)) G.toast('现在用不了「' + name + '」');
+  }
+
+  function propEvent(e) {
+    if (wv.propEvent) wv.propEvent(e);
+    const fx = PROP_FX[e.type];
+    if (!fx) return;
+    const now = session.realTime, last = propLast[e.type];
+    if (last != null && now - last < PROP_GAP) return;   // 来回动的机关别一直响
+    propLast[e.type] = now;
+    if (fx.toast) G.toast(fx.toast, 1.4);
+    G.sfx(fx.sfx, fx.arg);
+    if (fx.vib) G.vibrate(fx.vib > 1);
   }
 
   // 处理比赛里发生的事：提示、震动、声音、特效
   function handleEvents() {
     const s = session, carP = () => s.phys.car.body.body.getPosition();
     for (const e of s.events.splice(0)) {
-      if (e.type === 'changed') { G.toast(ROLE_NAME[e.role] + '换好了', 1.2); G.vibrate(); G.sfx('swap'); tut.discover(e.ch); }
-      else if (e.type === 'pickup') { G.toast('捡到「' + ITEM_LABEL[e.item] + '」', 1.4); const p = carP(); wv.puff(p.x, p.y + 1, COLOR.accent); G.vibrate(); G.sfx('pickup'); }
-      else if (e.type === 'effect') {
-        G.toast(e.kind === 'ball' ? '套上球了！' : SKILLS[e.kind].name + '！', 1.2); G.vibrate(true);
+      if (e.type === 'changed') {
+        stats = P.carStats(s.parts);
+        G.toast(ROLE_NAME[e.role] + '换好了', 1.2); G.vibrate(); G.sfx('swap');
+      } else if (e.type === 'pickup') {
+        let gadget = e.gadget;
+        if (!gadget && e.item === 'skill' && s.items.skill > 0) { gadget = legacyGadget(s.phys.x()); s.items.skill--; s.gadgets[gadget]++; }
+        G.toast('捡到「' + (gadget ? SKILLS[gadget].name : ITEM_LABEL[e.item]) + '」', 1.4);
+        const p = carP(); wv.puff(p.x, p.y + 1, COLOR.accent); G.vibrate(); G.sfx('pickup');
+      } else if (e.type === 'effect') {
+        G.toast(e.kind === 'ball' ? '套上球了' : SKILLS[e.kind].name + '！', 1.2); G.vibrate(true);
         G.sfx(e.kind === 'ball' ? 'ball' : e.kind === 'jump' ? 'jump' : 'skill');
         if (e.kind === 'jump') { const p = carP(); wv.puff(p.x, p.y - 1, COLOR.sub); }
       } else if (e.type === 'effect-end' && e.kind === 'ball') { const p = carP(); wv.puff(p.x, p.y, 'rgba(95,196,216,0.8)'); G.sfx('pop'); }
+      else if (e.type === 'prop') propEvent(e.prop);
       else if (e.type === 'swap-end') pad.reset();
       else if (e.type === 'win' || e.type === 'lose') {
         resultDelay = 0.8;
-        pad.reset(); skillPick = false;
+        pad.reset();
         G.sfx(e.type);
       }
     }
@@ -103,16 +155,19 @@ module.exports = function createPlay(G) {
     pad,
     get session() { return session; },
     get mode() { return run.mode; },
+    get stats() { return stats; },
     menu,
     get paused() { return menu.open; },
     // args：{ level: 关卡序号, picks: 开局的三个零件 }；无尽、每日是 { def, mode, picks }（见 modes.js）
     enter(args) {
-      run = runOf(args); level = run.level; def = run.def; picks = args.picks;
+      run = runOf(args); level = run.level; def = run.def;
+      picks = P.normSetup(Object.assign({}, def.start, args.picks));
       session = createSession(run.endless ? def : level, picks);
+      for (; session.items.skill > 0; session.items.skill--) session.gadgets[legacyGadget(0)]++;
+      stats = P.carStats(session.parts);
       wv = createWorldView(G);
-      selected = 'front'; skillPick = false; swapAnim = 0; resultDelay = 0; intro = 0;
+      selected = 'body'; swapAnim = 0; resultDelay = 0; intro = 0; gadgetKinds = []; propLast = {};
       pad.reset(); menu.reset(); G.toasts.length = 0;
-      G.state.addChars([picks.front, picks.rear, picks.body]);
       G.audio.setMusic(true, 0.36);
       tut.enter(def);
     },
@@ -122,28 +177,22 @@ module.exports = function createPlay(G) {
       swapAnim = Math.max(0, Math.min(1, swapAnim + (s.swap ? dt : -dt) * 5));
       intro += dt;
       S.L = layout();
-      if (s.state === 'play') {
-        if (!tut.paused()) {   // 引导讲解时比赛暂停，画板照常识别
-          wv.update(s, s.swap ? dt * C.SWAP_SLOWMO : dt, S.L.world);
-          s.update(dt, wv.view());
-          watch(s);
-        }
-        pad.update(dt);
+      if (s.state === 'play' && !tut.paused()) {   // 引导讲解时比赛暂停，画板照常能画
+        wv.update(s, s.swap ? dt * C.SWAP_SLOWMO : dt, S.L.world);
+        s.update(dt, wv.view());
+        watch(s);
       }
       handleEvents();
       tut.update(dt);
       if (s.state !== 'play') {
         resultDelay -= dt;
-        if (resultDelay <= 0) {
-          G.state.addChars(Array.from(s.used));
-          G.go('result', Object.assign(again(run), { picks, session: s }), { fade: false });
-        }
+        if (resultDelay <= 0) G.go('result', Object.assign(again(run), { picks, session: s }), { fade: false });
       }
       S.L = layout();
     },
     // 切到后台时自动暂停
     pause() { menu.show(); },
-    touch(type, t) { return !menu.open && !tut.blocks(type, t) && pad.touch(type, t, session && session.swap && session.state === 'play', [S.L.done]); },
+    touch(type, t) { return !menu.open && !tut.blocks(type, t) && pad.touch(type, t, !!(session && session.swap && session.state === 'play'), [S.L.done]); },
     tap(x, y) {
       const s = session, L = S.L;
       if (menu.tap(x, y)) return;
@@ -152,30 +201,18 @@ module.exports = function createPlay(G) {
       if (s.state !== 'play') return;
       if (s.swap) {
         if (hit(L.done, x, y)) { G.sfx('tap'); s.endSwap(); return; }
-        if (pad.tap(x, y)) return;
         for (const r of ROLES) {
           if (!hit(L.stabs[r], x, y)) continue;
-          if (s.swap.applied) G.toast('这次只能重画' + ROLE_NAME[s.swap.role]);
-          else { G.sfx('tap'); s.swapRole(r); selected = r; }
+          if (s.swap.applied && r !== s.swap.role) G.toast('这次只能重画' + ROLE_NAME[s.swap.role]);
+          else if (!s.swap.applied) { G.sfx('tap'); s.swapRole(r); selected = r; pad.reset(); }
           return;
         }
-        L.cands.forEach((b, i) => {
-          if (!hit(b, x, y) || !pad.cands[i]) return;
-          const r = s.swapWrite(pad.cands[i]);
-          if (r === 'invalid') G.toast('这个零件没法用');
-        });
         return;
       }
-      if (skillPick) {
-        skillPick = false;
-        for (const r of ROLES) if (hit(L.tiles[r], x, y) && skillOf(s.parts[r])) { s.useSkill(r); return; }
-        return;   // 点别处就是取消
-      }
-      for (const it of ITEM_ORDER) if (hit(L.items[it], x, y)) { G.sfx('tap'); useItem(it); return; }
+      for (const k in L.items) if (hit(L.items[k], x, y)) { G.sfx('tap'); useItem(k); return; }
       for (const r of ROLES) {
         if (!hit(L.tiles[r], x, y)) continue;
-        const k = skillOf(s.parts[r]);
-        G.toast(ROLE_NAME[r] + (k ? '：' + SKILLS[k].name + '，' + SKILLS[k].desc : '：没有装置'), 2);
+        G.toast(ROLE_NAME[r] + '：' + (partFacts(stats, r) || '—'), 2.2);
         return;
       }
     },
@@ -208,7 +245,7 @@ module.exports = function createPlay(G) {
     rule(ctx, 0, W, y, 'rgba(255,255,255,0.22)');
   }
 
-  // 顶栏：暂停 | 关卡号 | 进度 | 用时；下面两个小标签：接雨（或最好成绩）、前方的地形
+  // 顶栏：暂停 | 关卡号 | 进度 | 用时；下面左边车重和浮沉，右边前方的地形（无尽多一行最好成绩）
   function drawHud() {
     const { ctx, W } = G, s = session, L = S.L, b = L.bar;
     panel(ctx, b, { kind: 'solid' });
@@ -231,8 +268,10 @@ module.exports = function createPlay(G) {
       if (ic) icon(ctx, ic, cx + 13, y + 12, 13, { color: color || COLOR.accent, fill: ic === 'rain' });
       text(ctx, label, cx + (ic ? 24 : 9), y + 12.5, 12, COLOR.text, 'left');
     };
-    // 左边：车重（含水）和接到的水
-    weightGauge(ctx, L.weight, weightOf(s));
+    // 左边：车重（含水）、接到的水；旁边是按现在的车和车里的水估出来的浮沉
+    const wt = s.weight();
+    weightGauge(ctx, L.weight, wt);
+    if (stats && stats.full) floatBadge(ctx, P.floatOf(stats.shapes, wt.water), L.weight.x + L.weight.w + 6, L.weight.y + 13, { size: 11 });
     const next = s.terrain.features.find(f => f.x1 > carX + 1 && f.type !== 'flat' && f.x0 - carX < 30);
     if (next) {
       const d = Math.max(0, next.x0 - carX);
@@ -246,14 +285,13 @@ module.exports = function createPlay(G) {
     }
     const ib = drawIntro();
     drawToasts(G, ib ? ib.y + ib.h + 24 : L.weight.y + L.weight.h + 26);
-    // 画面下方的状态：重画、选装置、卡住
+    // 画面下方的状态：重画、卡住
     let msg = null;
     if (s.swap) {
       const left = s.swapLeft();
       msg = left == null ? '慢放中 · 重画' + ROLE_NAME[s.swap.role] : '不满意可以再画一次 · ' + left.toFixed(1) + ' s';
-    } else if (skillPick) msg = '点下面一个带装置的零件';
-    else if (s.stuck() && s.state === 'play') {
-      const any = ITEM_ORDER.some(it => s.canUse(it));
+    } else if (s.stuck() && s.state === 'play') {
+      const any = s.canUse('swap') || s.canUse('ball') || ORDER.some(k => s.canUseGadget(k));
       const left = Math.max(0, Math.ceil(ENDLESS_STUCK_END - s.phys.car.stuckTime));
       msg = run.endless ? (any ? '卡住了？用个道具试试 · ' : '卡住了 · ') + left + ' 秒后结束' : any ? '卡住了？用个道具试试' : '卡住了，可以点左上角暂停，回去改车';
     }
@@ -266,7 +304,7 @@ module.exports = function createPlay(G) {
 
   // 开局介绍卡：关卡号 + 关名、提示、三颗星各要什么（无尽、每日没有星）。新手引导开着时不画。返回卡片的框
   function drawIntro() {
-    if (intro >= INTRO_T || tut.active) return null;
+    if (intro >= INTRO_T || tut.active || session.swap) return null;
     const { ctx, W } = G, L = S.L, endless = run.endless;
     const w = Math.min(W - 24, 360), h = endless ? 64 : 104, x = Math.round((W - w) / 2), y = L.chips + (endless ? 62 : 52);   // 无尽右边多一行“最好”
     const a = Math.max(0, Math.min(1, intro / 0.25, (INTRO_T - intro) / 0.45));
@@ -295,18 +333,28 @@ module.exports = function createPlay(G) {
     if (best) icon(ctx, 'flag', st.x + st.w * best / maxX + 1, st.y + 2, 12, { color: COLOR.accent, lw: 1.1 });
   }
 
-  function drawItemPanel() {
-    const { ctx } = G, s = session, L = S.L;
-    const skillRoles = s.skillRoles();
-    for (const r of ROLES) {
-      const has = skillRoles.indexOf(r) >= 0;
-      partCard(ctx, L.tiles[r], r, s.parts[r], { glow: skillPick && has, dim: skillPick && !has, badge: skillOf(s.parts[r]) ? 'skill' : null });
-    }
-    for (const it of ITEM_ORDER) {
-      const b = L.items[it], n = s.items[it], ok = s.canUse(it);
-      btn(G, b, ITEM_LABEL[it], { icon: ITEM_ICON[it], size: 16, disabled: !ok, iconColor: COLOR.accent });
+  // 一个道具按钮：图标 + 名字，右上角剩几个；窄按钮是图标在上、名字在下
+  function itemButton(key, b, compact) {
+    const { ctx } = G, s = session;
+    let label, ic, n, ok;
+    if (key === 'gadget') { label = '装置'; ic = 'skill'; n = 0; ok = false; }
+    else if (SKILLS[key]) { label = SKILLS[key].name; ic = key; n = s.gadgets[key]; ok = s.canUseGadget(key); }
+    else { label = ITEM_LABEL[key]; ic = ITEM_ICON[key]; n = s.items[key]; ok = s.canUse(key); }
+    if (compact) {
+      btn(G, b, '', { disabled: !ok });
+      icon(ctx, ic, b.x + b.w / 2, b.y + b.h * 0.38, 17, { color: ok ? COLOR.accent : COLOR.faint });
+      text(ctx, label, b.x + b.w / 2, b.y + b.h - 11, 11, ok ? COLOR.text : COLOR.faint, 'center');
+      mono(ctx, '×' + n, b.x + b.w - 4, b.y + 9, 10, ok ? COLOR.sub : COLOR.faint, 'right');
+    } else {
+      btn(G, b, label, { icon: ic, size: 16, disabled: !ok, iconColor: COLOR.accent });
       mono(ctx, '×' + n, b.x + b.w - 8, b.y + 11, 12, ok ? COLOR.sub : COLOR.faint, 'right');
     }
+  }
+
+  function drawItemPanel() {
+    const { ctx } = G, s = session, L = S.L;
+    for (const r of ROLES) partCard(ctx, L.tiles[r], r, stats.shapes[r]);
+    for (const k in L.items) itemButton(k, L.items[k], L.compact);
     // 道具效果剩余时间
     const e = s.effect(), st = L.status;
     if (e && s.state === 'play') {
@@ -317,16 +365,18 @@ module.exports = function createPlay(G) {
       ctx.fillStyle = e.kind === 'ball' ? COLOR.water : COLOR.accent; ctx.fillRect(x0, Math.round(st.y + st.h / 2 - 1), Math.round(w * f), 3);
       mono(ctx, Math.max(0, e.t).toFixed(1) + ' s', st.x + st.w, st.y + st.h / 2, 13, COLOR.text, 'right');
     } else {
-      text(ctx, '点道具使用 · 点零件看装置', G.W / 2, st.y + st.h / 2, 12, COLOR.sub);
+      text(ctx, '点道具使用 · 点零件看数据', G.W / 2, st.y + st.h / 2, 12, COLOR.sub);
     }
   }
 
+  // 重画：三个部位（换上以后只能改这一个）、画板（车身画板上淡淡画着两个轮子）、墨水、完成 / 取消
   function drawSwapPanel() {
     const { ctx } = G, s = session, w = s.swap, L = S.L;
-    for (const r of ROLES) partCard(ctx, L.stabs[r], r, s.parts[r], { on: r === w.role, dim: w.applied && r !== w.role });
-    drawCands(ctx, L.cands, pad.cands, s.parts[w.role], { hint: '画完自动换上' });
-    pad.draw(w.applied ? '还可以再画一次' : '一笔画出新的' + ROLE_NAME[w.role]);
-    btn(G, L.done, w.applied ? '完成' : '取消', { kind: w.applied ? 'primary' : 'glass', size: w.applied ? 16 : 14 });
+    for (const r of ROLES) partCard(ctx, L.stabs[r], r, stats.shapes[r], { on: r === w.role, dim: !!w.applied && r !== w.role });
+    pad.draw({ part: s.parts[w.role], wheels: s.parts, ghost: tut.ghost(), hint: w.applied ? '还可以再画一次' : '一笔画出新的' + ROLE_NAME[w.role], on: true });
+    const ink = pad.ink();
+    inkBar(ctx, L.ink, 1 - (ink.used || 0) / ink.max);   // 这一笔还能画多长
+    btn(G, L.done, w.applied ? '完成' : '取消', { kind: w.applied ? 'primary' : 'glass', size: w.applied ? 17 : 15 });
   }
 
   return S;

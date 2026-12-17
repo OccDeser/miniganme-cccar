@@ -16,29 +16,28 @@
 //   dim(ctx, x0, y0, x1, y1, label, opt)        尺寸标注：细线、箭头、数字（横的写上面，竖的写右边；opt.left 竖的写左边）
 //   toggle(ctx, b, on)                          开关
 //   profile(ctx, terrain, b, opt)               地形剖面小图（测试单、章节卡）
-//   carPreview(ctx, picks, gy, cx, k, opt)      画一辆车（三个字），(cx, gy) 是车底中点；返回车的外框（像素和米）
+//   carPreview(ctx, picks, gy, cx, k, opt)      用材质画一辆车（三个零件说明），车底落在 gy、外框中点在 cx；返回车的外框（像素和米）
+//   carSketch(ctx, picks, b, opt)               平涂画一辆车，放进方框 b（图纸列表、结算）
 //   demoCar(ctx, gy, cx, k)                     首页、章节卡上的样车：三笔画的零件（白色工程原型），返回外框
 //   overlay(G, a)                               弹窗底下把整屏压暗
 //   logo(ctx, x, y, w, t)                       游戏名 logo：得意黑 + 安全黄速度线 + 小号英文，(x, y) 是字的中心
-//   board(ctx, b, opt)                          深色工程网格纸画板：中心十字线；opt.axle 轮轴准星；opt.mounts 车身上的前后轴安装点；opt.label 角上的小字
+//   board(ctx, b, opt)                          深色工程网格纸画板：十字线（opt.origin 放在哪，默认中心）；opt.axle 轮轴准星；opt.mounts 车身上的前后轴安装点；opt.label 角上的小字
 //   inkBar(ctx, b, frac, opt)                   墨水条（还剩多少墨，0–1）
-//   partCard(ctx, b, role, part, opt)           部位卡：部位名 + 零件缩略图（缩略图用 setPartDrawer 设的函数画，opt.draw 可单独指定）
-//   setPartDrawer(fn)                           fn(ctx, part, role, cx, cy, size)：怎么画一个零件的缩略图（#13 提供）；没设时字画成字、点列画成线
+//   partCard(ctx, b, role, part, opt)           部位卡：部位名 + 零件缩略图（part 是 shape 或零件说明，drawPartThumb 平涂；opt.draw 可单独指定）
+//   setPartDrawer(fn)                           fn(ctx, part, role, cx, cy, size)：换掉缩略图的画法
 //   weightGauge(ctx, b, d)                      车重读数：整车千克（含水）+ 接到的水（d: { kg, water, cap, drops }）
 //   floatBadge(ctx, f, x, y, opt)               浮沉标（'浮' | '半浮' | '沉'）
-//   specSheet(ctx, b, d)                        试车数据单（造车画面）：质量、浮沉、吃水、接雨、轮子、每笔的墨
+//   specSheet(ctx, b, d)                        试车数据单（窄的，竖排）：质量、浮沉、吃水、接雨、轮子、每笔的墨
+//   specTable(ctx, b, st, opt)                  造车页的数据单（整宽三行）：st 是 parts.carStats(picks)；partFacts(st, role) 一个零件的一句话
 //   starReqs(ctx, b, def, got)                  星级要求一行（到终点 / 时间 / 本关附加要求 def.star3）；star3Of(def) 取附加要求
 //   ITEM_LABEL / ITEM_ICON / ITEM_DESC          三个道具在界面上的名字、图标、一句话说明（重画、球、装置）
-//   drawStrip / drawCands / drawRoleCard / drawToasts  比赛和备车专用的部件
+//   drawStrip / drawToasts                      比赛和造车专用的部件
 // 图标、面板、logo 全用代码画（清楚、省包体）；素材只有背景图和分享图（tools/assets/ui.js 生成）。图没加载到时照样能画。
 // 运行时不用 ctx.filter、shadowBlur、Path2D。
-const glyphs = require('../core/glyphs.js');
 const { ROLE_NAME } = require('../core/session.js');
-const { skillOf } = require('../core/skills.js');
-const { buildShape } = require('../core/shape.js');
-const { traits } = require('../core/traits.js');
 const C = require('../core/config.js');
-const { COLOR, font, text, glyph, drawShape, roundRect, hit } = require('./draw.js');
+const { COLOR, font, text, drawShape, drawShapeFlat, drawPartThumb, drawCar, roundRect, hit } = require('./draw.js');
+const { shapeOf, carBox: carBoxM } = require('./parts.js');
 const BRAND = require('./brand.js');
 
 // 背景图 bg.jpg 里平台顶边在图高的这个比例（tools/assets/ui.js 裁图时对齐到这里），上下两头的颜色
@@ -70,13 +69,6 @@ function fit(ctx, s, size, w, face, min) {
   let f = size;
   while (f > (min || 10) && measure(ctx, s, f, face) > w) f -= 1;
   return f;
-}
-
-// 玩家的字：几何笔画，平涂、均匀线宽（字形的视觉中心在 (512, 450)，往上挪一点才居中）
-function char(ctx, ch, cx, cy, size, color) {
-  const st = glyphs.strokesOf(ch);
-  if (!st) return;
-  glyph(ctx, st, cx, cy - 62 * size / 1024, size, color || COLOR.text, Math.max(2, size * 0.1));
 }
 
 // ---------- 面板 ----------
@@ -373,6 +365,8 @@ const ICON_DRAW = {
     x.beginPath(); x.moveTo(8.2, 9.6); x.lineTo(7.9, 7); x.quadraticCurveTo(12, 2.6, 16.1, 7); x.lineTo(15.8, 9.6); S();
     poly(x, [[9.6, 15.5], [14.4, 15.5]]); S();
   },
+  // 存：往托盘里放的箭头
+  save(x, S) { poly(x, [[12, 3.5], [12, 14.5]]); S(); poly(x, [[7.5, 10], [12, 14.5], [16.5, 10]]); S(); poly(x, [[4, 14], [4, 20], [20, 20], [20, 14]]); S(); },
   ruler(x, S) { x.beginPath(); x.rect(3, 8.5, 18, 7); S(); for (const [X, l] of [[7, 3], [11, 4.5], [15, 3], [19, 4.5]]) { poly(x, [[X, 8.5], [X, 8.5 + l]]); S(); } },
   // 技能
   fly(x, S) { poly(x, [[3, 11.5], [21, 4], [14, 20], [11.2, 13.2]], true); S(); poly(x, [[11.2, 13.2], [21, 4]]); S(); },
@@ -588,32 +582,53 @@ function profile(ctx, terrain, b, opt) {
 }
 
 // ---------- 车 ----------
-// 车底中点在 (cx, gy)，每米 k 像素。返回外框：{ x0, x1, y0, y1 }（像素）和 { w, h }（米）
-function carBox(picks) {
-  const bs = buildShape(picks.body, 'body'), fs = buildShape(picks.front, 'wheel'), rs = buildShape(picks.rear, 'wheel');
-  const Rw = C.WHEEL_RADIUS, A = C.AXLE_X;
-  let x0 = -A - Rw, x1 = A + Rw, y1 = Rw * 2;
-  if (rs) x0 = Math.min(x0, -A + rs.bbox.x0);
-  if (fs) x1 = Math.max(x1, A + fs.bbox.x1);
-  if (bs) { x0 = Math.min(x0, bs.bbox.x0); x1 = Math.max(x1, bs.bbox.x1); y1 = Math.max(y1, Rw + bs.bbox.y1 - bs.axleY); }
-  return { bs, fs, rs, x0, x1, y1 };
+// picks：{ rear, body, front } 三个零件说明（预设名或 { pts }），也可以直接是三个 shape（{ rear: shape, ... }，见 carShapes）
+const isShape = v => !!v && typeof v === 'object' && Array.isArray(v.segs);
+function carShapes(picks) {
+  const o = {};
+  for (const r of ['rear', 'body', 'front']) { const v = picks && picks[r]; o[r] = isShape(v) ? v : shapeOf(v, r); }
+  return o;
 }
+// 车的外框（米，原点在两轴连线中点）；一个零件都没有返回 null
+function carBox(picks) { return carBoxM(carShapes(picks)); }
+
+// 用材质画一辆车（造车台、结算）：车的最低点落在 gy，外框中点在 cx，每米 k 像素。opt.shadow false 不画地上的影子。
+// 返回外框 { x0, x1, y0, y1 }（像素）和 { w, h }（米）；一个零件都没有返回 null
 function carPreview(ctx, picks, gy, cx, k, opt) {
   opt = opt || {};
-  const c = carBox(picks), wy = gy - C.WHEEL_RADIUS * k;
-  // 车身对着车框中间
-  const ox = cx - (c.x0 + c.x1) / 2 * k;
+  const sh = carShapes(picks), c = carBoxM(sh);
+  if (!c) return null;
+  const ox = cx - (c.x0 + c.x1) / 2 * k, ay = gy + c.y0 * k, A = C.AXLE_X;   // 车原点（两轴连线中点）的屏幕位置
   if (opt.shadow !== false) {
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath(); ctx.ellipse(ox + (c.x0 + c.x1) / 2 * k, gy, (c.x1 - c.x0) * k * 0.52, Math.max(2, k * 0.07), 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(cx, gy, c.w * k * 0.5, Math.max(2, k * 0.08), 0, 0, TAU); ctx.fill();
     ctx.restore();
   }
-  const color = opt.color || COLOR.part;
-  if (c.rs) drawShape(ctx, c.rs, ox - C.AXLE_X * k, wy, k, 0, color);
-  if (c.bs) drawShape(ctx, c.bs, ox, wy + c.bs.axleY * k, k, 0, color);
-  if (c.fs) drawShape(ctx, c.fs, ox + C.AXLE_X * k, wy, k, 0, color);
-  return { x0: ox + c.x0 * k, x1: ox + c.x1 * k, y0: gy - c.y1 * k, y1: gy, w: c.x1 - c.x0, h: c.y1 };
+  drawCar(ctx, k, {
+    rear: sh.rear && { shape: sh.rear, x: ox - A * k, y: ay, angle: 0 },
+    body: sh.body && { shape: sh.body, x: ox, y: ay, angle: 0 },
+    front: sh.front && { shape: sh.front, x: ox + A * k, y: ay, angle: 0 },
+  });
+  return { x0: ox + c.x0 * k, x1: ox + c.x1 * k, y0: gy - c.h * k, y1: gy, w: c.w, h: c.h, ox, ay };
+}
+
+// 平涂画一辆车，放进方框 b（图纸列表、结算里的小图）：opt.color、opt.pad 留边、opt.k 固定比例（不给就按方框放大）
+function carSketch(ctx, picks, b, opt) {
+  opt = opt || {};
+  const sh = carShapes(picks), c = carBoxM(sh);
+  if (!c) return null;
+  const pad = opt.pad == null ? 4 : opt.pad;
+  const k = opt.k || Math.min((b.w - pad * 2) / c.w, (b.h - pad * 2) / c.h);
+  const ox = b.x + b.w / 2 - (c.x0 + c.x1) / 2 * k, ay = b.y + b.h / 2 + (c.y0 + c.y1) / 2 * k, A = C.AXLE_X;
+  const o = { color: opt.color || COLOR.part, min: 1.2 };
+  if (sh.rear) drawShapeFlat(ctx, sh.rear, ox - A * k, ay, k, o);
+  if (sh.body) drawShapeFlat(ctx, sh.body, ox, ay, k, o);
+  if (sh.front) drawShapeFlat(ctx, sh.front, ox + A * k, ay, k, o);
+  // 轮心：安全黄小点
+  ctx.fillStyle = COLOR.accent;
+  for (const [s, ax] of [[sh.rear, -A], [sh.front, A]]) if (s) { circle(ctx, ox + ax * k, ay, Math.max(1.3, k * 0.08)); ctx.fill(); }
+  return { k, x0: ox + c.x0 * k, x1: ox + c.x1 * k, y0: ay - c.y1 * k, y1: ay - c.y0 * k };
 }
 
 // 样车：后轮一圈歪歪的圆、车身一笔 U 形、前轮一笔圆角三角，都是“一笔画”的样子。单位米，y 向上，原点在两轴中间的地面上。
@@ -754,55 +769,35 @@ function drawStrip(ctx, terrain, st, prog, maxX) {
   }
 }
 
-// 一排候选字：一条玻璃底，字白色；current 是当前用着的字（安全黄），带技能的字右上角一个小闪电
-function drawCands(ctx, rects, cands, current, opt) {
-  opt = opt || {};
-  if (!rects.length) return;
-  const a = rects[0], z = rects[rects.length - 1];
-  panel(ctx, { x: a.x, y: a.y, w: z.x + z.w - a.x, h: a.h });
-  rects.forEach((b, i) => {
-    const ch = cands[i];
-    if (!ch) return;
-    const cur = !!current && ch === current;
-    const gs = Math.min(b.h - 14, b.w - 14);
-    if (cur) { ctx.fillStyle = 'rgba(242,194,48,0.1)'; ctx.fillRect(px(b.x + 3), px(b.y + 3), Math.round(b.w - 6), Math.round(b.h - 6)); }
-    char(ctx, ch, b.x + b.w / 2, b.y + b.h / 2, gs, cur ? COLOR.accent : COLOR.text);
-    if (skillOf(ch)) icon(ctx, 'skill', b.x + b.w - 8, b.y + 9, 10, { color: COLOR.accent, fill: true });
-  });
-  if (!cands.length && opt.hint) text(ctx, opt.hint, a.x + (z.x + z.w - a.x) / 2, a.y + a.h / 2, 13, COLOR.sub);
-}
-
-// 部位卡片：部位名、字。opt.on 选中（黄框）；opt.glow 黄框一闪一闪（选技能）；opt.dim 变淡
-// 旧名字：part 是字时带技能的字右上角有个小闪电
-function drawRoleCard(ctx, b, role, part, opt) {
-  opt = opt || {};
-  partCard(ctx, b, role, part, Object.assign({ badge: typeof part === 'string' && skillOf(part) ? 'skill' : null }, opt));
-}
-
 // ---------- 零件缩略图、部位卡、画板、墨水条 ----------
-// 三个道具在界面上的名字和图标
+// 三个道具在界面上的名字和图标（装置在比赛里按种类各一个按钮，名字和图标用 SKILLS 的）
 const ITEM_LABEL = { swap: '重画', ball: '球', skill: '装置' };
 const ITEM_ICON = { swap: 'redraw', ball: 'ball', skill: 'skill' };
-const ITEM_DESC = { swap: '重画一个零件，画的时候比赛变慢', ball: '套上一个球，滚过一切', skill: '启动车上的一个装置' };
+const ITEM_DESC = { swap: '重画一个零件，画的时候比赛变慢', ball: '套上一个球，滚过坑和坎', skill: '装在车上用一次，路上的装置箱里捡' };
 
-// 零件缩略图怎么画：#13 提供（setPartDrawer），没有时：字画成字；点列（[[x, y], ...] 或 { points }）画成一笔白线
+// 零件缩略图：part 可以是 shape、零件说明（预设名或 { pts }），或者一串点（[[x, y], ...] 米，y 向上）。
+// 默认用 drawPartThumb 平涂画进以 (cx, cy) 为中心、边长 size 的方框；setPartDrawer(fn) 可以换掉（fn(ctx, part, role, cx, cy, size)）
 let partDrawer = null;
 function setPartDrawer(fn) { partDrawer = fn || null; }
 function drawPart(ctx, part, role, cx, cy, size, fn) {
   if (part == null) return;
   if (fn || partDrawer) { (fn || partDrawer)(ctx, part, role, cx, cy, size); return; }
-  if (typeof part === 'string') { char(ctx, part, cx, cy, size, COLOR.text); return; }
-  const pts = Array.isArray(part) ? part : part.points;
-  if (!pts || pts.length < 2) return;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
-  const k = size / Math.max(x1 - x0, y1 - y0, 1e-6), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-  ctx.save();
-  ctx.strokeStyle = COLOR.text; ctx.lineWidth = Math.max(2, size * 0.09); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.beginPath();
-  pts.forEach((p, i) => { const X = cx + (p[0] - mx) * k, Y = cy + (p[1] - my) * k; if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
-  ctx.stroke();
-  ctx.restore();
+  if (Array.isArray(part)) {
+    // 一串点：画成一笔白线
+    if (part.length < 2) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of part) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    const k = size / Math.max(x1 - x0, y1 - y0, 1e-6), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    ctx.save();
+    ctx.strokeStyle = COLOR.text; ctx.lineWidth = Math.max(2, size * 0.09); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    part.forEach((p, i) => { const X = cx + (p[0] - mx) * k, Y = cy - (p[1] - my) * k; if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  const sh = isShape(part) ? part : shapeOf(part, role || 'body');
+  if (sh) drawPartThumb(ctx, sh, cx - size / 2, cy - size / 2, size, size, { pad: 0, minWidth: Math.max(1.6, size * 0.06) });
 }
 
 // 部位卡：上面部位名，下面零件缩略图。opt.on 选中（黄框）；opt.glow 黄框一闪一闪；opt.dim 变淡；opt.draw 单独指定缩略图画法；opt.badge 右上角图标
@@ -852,12 +847,13 @@ function board(ctx, b, opt) {
   const n = opt.cells || 16, cw = w / n, ch = h / Math.round(n * h / w), rows = Math.round(n * h / w);
   for (let i = 1; i < n; i++) { ctx.fillStyle = i % 4 ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.1)'; ctx.fillRect(px(x + i * cw), y, 1, h); }
   for (let j = 1; j < rows; j++) { ctx.fillStyle = j % 4 ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.1)'; ctx.fillRect(x, px(y + j * ch), w, 1); }
-  // 中心十字虚线
+  // 十字虚线：默认在中心，opt.origin [fx, fy] 放到别处（车身画板放在两轴连线中点）
+  const ox = x + w * (opt.origin ? opt.origin[0] : 0.5), oy = y + h * (opt.origin ? opt.origin[1] : 0.5);
   ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1;
   if (ctx.setLineDash) ctx.setLineDash([5, 4]);
   ctx.beginPath();
-  ctx.moveTo(x, px(y + h / 2) + 0.5); ctx.lineTo(x + w, px(y + h / 2) + 0.5);
-  ctx.moveTo(px(x + w / 2) + 0.5, y); ctx.lineTo(px(x + w / 2) + 0.5, y + h);
+  ctx.moveTo(x, px(oy) + 0.5); ctx.lineTo(x + w, px(oy) + 0.5);
+  ctx.moveTo(px(ox) + 0.5, y); ctx.lineTo(px(ox) + 0.5, y + h);
   ctx.stroke();
   if (ctx.setLineDash) ctx.setLineDash([]);
   // 边上的刻度
@@ -992,6 +988,48 @@ function specSheet(ctx, b, d) {
   }
 }
 
+// 零件的一句话说明（造车数据单、比赛里点部位卡）：轮子是半径、划水、平地、会不会浮；车身是气舱、接雨、离地。
+// st：parts.carStats(picks)；没画的零件返回 null
+function partFacts(st, role) {
+  if (!st || !st.shapes[role]) return null;
+  if (role === 'body') {
+    return [
+      st.air > 0.05 ? '气舱 ' + st.air.toFixed(1) + ' m²' : '没有气舱',
+      st.rain ? '接雨 ' + st.rain + ' 滴' : '不接雨',
+      st.clearance == null ? null : st.clearance < 0.03 ? '车身蹭地' : '离地 ' + st.clearance.toFixed(2) + ' m',
+    ].filter(Boolean).join(' · ');
+  }
+  const t = st.traits[role];
+  return ['半径 ' + st.radius[role].toFixed(2) + ' m', t && '划水' + t.划水, t && '平地' + t.平地抓地, t && t.浮 ? '会浮' : null].filter(Boolean).join(' · ');
+}
+
+// 造车页的数据单（整宽，三行）：整车质量 + 浮沉标，右边车身的气舱、接雨、离地；下面两行是后轮、前轮。
+// st：parts.carStats(picks)；opt.on 正在画的部位（那一行的名字是黄的）
+function specTable(ctx, b, st, opt) {
+  opt = opt || {};
+  panel(ctx, b, { kind: 'solid' });
+  const x0 = b.x + 12, x1 = b.x + b.w - 12, h1 = Math.round(b.h * 0.4), rh = (b.h - h1) / 2;
+  const name = (role, y) => text(ctx, ROLE_NAME[role], x0, y, 12, opt.on === role ? COLOR.accent : COLOR.sub, 'left');
+  // 第一行：质量、浮沉
+  let y = b.y + h1 / 2 + 1;
+  const nw = mono(ctx, st && st.mass ? st.mass.toFixed(1) : '—', x0, y + 1, 20, COLOR.text, 'left');
+  mono(ctx, 'kg', x0 + nw + 3, y + 3, 11, COLOR.sub, 'left');
+  let bx = x0 + nw + 24;
+  if (st && st.float) bx += floatBadge(ctx, st.float, bx, y, { size: 11 }) + 10;
+  const facts = partFacts(st, 'body') || '还没画';
+  const fs = fit(ctx, facts, 12, x1 - bx - 36, 'body', 9), fw = measure(ctx, facts, fs);
+  text(ctx, facts, x1, y, fs, !st || !st.shapes.body ? COLOR.faint : st.rain ? COLOR.water : COLOR.text, 'right');
+  text(ctx, ROLE_NAME.body, x1 - fw - 8, y, 11, opt.on === 'body' ? COLOR.accent : COLOR.faint, 'right');
+  rule(ctx, x0, x1, b.y + h1, 'rgba(255,255,255,0.1)');
+  // 两个轮子
+  ['rear', 'front'].forEach((role, i) => {
+    const cy = b.y + h1 + rh * (i + 0.5);
+    name(role, cy);
+    const v = partFacts(st, role) || '还没画';
+    text(ctx, v, x0 + 36, cy, fit(ctx, v, 12, x1 - x0 - 36, 'body', 9), st && st.shapes[role] ? COLOR.text : COLOR.faint, 'left');
+  });
+}
+
 // 第三颗星的要求：关卡里写的 def.star3（如“墨 ≤ 12 米”“送 40 滴水”“不用道具”）；旧关卡没有时按接雨算
 function star3Of(def) { return def.star3 || (def.targetRain ? '接雨 ≥ ' + def.targetRain + ' 滴' : ''); }
 // 三颗星各要什么：[到终点, 时间, 附加要求]
@@ -1015,21 +1053,6 @@ function starReqs(ctx, b, def, got) {
     text(ctx, reqs[i], tx, cy + 0.5, fit(ctx, reqs[i], 12, tw, 'body', 9), got ? (on ? COLOR.text : COLOR.sub) : COLOR.text, 'left');
   }
 }
-
-// 旧接口：印章（collection.js 还在用）。画成安全黄的小方标，字是黑的；新画面用 tag / stamp
-function seal(ctx, s, x, y, size, opt) {
-  opt = opt || {};
-  s = String(s || '');
-  ctx.save();
-  if (opt.alpha != null) ctx.globalAlpha *= opt.alpha;
-  roundRect(ctx, x - size / 2, y - size / 2, size, size, Math.min(3, size * 0.15));
-  ctx.fillStyle = COLOR.accent; ctx.fill();
-  if (s) text(ctx, s.slice(0, 2), x, y + 0.5, size * (s.length > 1 ? 0.36 : 0.58), COLOR.onAccent, 'center', false, 'title');
-  ctx.restore();
-}
-
-// 车身字形的特点（浮沉、吃水、接雨）
-function bodyTraits(ch) { const t = traits(ch, 'body'); return t ? t.text : ''; }
 
 // 提示条：从 y0 往下排，玻璃底、左边一道安全黄
 function drawToasts(G, y0) {
@@ -1061,8 +1084,8 @@ function roleRow(W, y, h) {
 }
 
 module.exports = {
-  BG, TINT, ICONS, ITEM_LABEL, ITEM_ICON, setPartDrawer, drawPart, partCard, board, inkBar, seal, levelTitle, init, btn, bg, shade, panel, rule, vrule, heading, mono, measure, fit, char, icon, target, stars,
-  stamp, tag, hazard, dim, toggle, profile, carBox, carPreview, demoCar, overlay, logo,
-  ITEM_DESC, weightGauge, floatBadge, specSheet, starReqs, starReqList, star3Of,
-  drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow, ROLE_NAME,
+  BG, TINT, ICONS, ITEM_LABEL, ITEM_ICON, setPartDrawer, drawPart, partCard, board, inkBar, levelTitle, init, btn, bg, shade, panel, rule, vrule, heading, mono, measure, fit, icon, target, stars,
+  stamp, tag, hazard, dim, toggle, profile, carShapes, carBox, carPreview, carSketch, demoCar, overlay, logo,
+  ITEM_DESC, weightGauge, floatBadge, specSheet, specTable, partFacts, starReqs, starReqList, star3Of,
+  drawStrip, drawToasts, row, roleRow, ROLE_NAME,
 };

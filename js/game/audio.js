@@ -197,9 +197,10 @@ function createAudio(P, settings) {
   // ---- 音效 ----
   const SFX = {
     tap: () => wood(1180, 0, 0.2),
-    // 写字落笔：很轻的“沙”
+    // 画板落笔：很轻的“沙”
     brush: () => noise(0, 0.07, { f0: 2600, f1: 1300, q: 0.7, vol: 0.14, attack: 0.01 }),
-    recog: () => { bell(hz(19), 0, 0.09, 0.8); bell(hz(24), 0.09, 0.11, 1.1); },
+    // 一笔画完、零件装上（也用在存图纸）：两声清亮的铃
+    part: () => { bell(hz(19), 0, 0.09, 0.8); bell(hz(24), 0.09, 0.11, 1.1); },
     swap: () => {
       whoosh(0, 0.24, 500, 3200, 0.09);
       [12, 16, 19].forEach((s, i) => pluck(hz(s), 0.1 + i * 0.05, 0.2, { dur: 0.9 }));
@@ -256,6 +257,28 @@ function createAudio(P, settings) {
       pluck(hz(s - 12), 0, 0.11, { dur: 1 });
     },
     stamp: () => { drum(85, 0, 0.38); wood(420, 0, 0.11); },
+    // ---- 机关 ----
+    // 闸门、吊桥：铁链哗啦一阵，落下时一声闷响。down 为真是落下（关门、放桥）
+    gate: down => {
+      for (let i = 0; i < 6; i++) wood(1500 + Math.random() * 900, i * 0.045, 0.06);
+      noise(0, 0.32, { f0: 1800, f1: 900, q: 2, vol: 0.06, attack: 0.02 });
+      if (down) drum(90, 0.3, 0.3);
+    },
+    // 木桥断了：一声脆裂再一串碎木头
+    crack: () => {
+      noise(0, 0.05, { filter: 'highpass', f0: 2200, vol: 0.3, attack: 0.001 });
+      wood(330, 0, 0.3);
+      [0.06, 0.11, 0.17, 0.26].forEach((t, i) => wood(520 + i * 140 + Math.random() * 200, t, 0.12));
+      drum(70, 0.05, 0.22);
+    },
+    // 弹射板：弹簧“嘣”往上一滑
+    spring: () => { tone(160, 0, 0.3, { to: 900, glide: 0.12, vol: 0.18, type: 'triangle' }); tone(240, 0.01, 0.4, { to: 120, glide: 0.35, vol: 0.06 }); wood(900, 0, 0.12); },
+    // 水箱满了、浮桥压沉：水声 + 一个往下沉的音
+    fill: () => {
+      noise(0, 0.4, { filter: 'lowpass', f0: 1800, f1: 500, vol: 0.14 });
+      [0, 0.06, 0.13].forEach((t, i) => drop(t, 600 + i * 180, 0.05));
+      tone(hz(7), 0.12, 0.5, { to: hz(0), glide: 0.4, vol: 0.06 });
+    },
   };
 
   // ---- 背景音乐 ----
