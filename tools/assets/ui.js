@@ -196,23 +196,50 @@ function btnStroke(A, seed, opt) {
   const W = 480, H = 120, c = A.canvas(W, H), x = c.getContext('2d');
   const r = rng(seed);
   const y0 = H / 2 + (r() - 0.5) * 2;
-  const pts = line([[24, y0 + 2], [140, y0 - 1], [300, y0 + 1.5], [446, y0 - 1]], 400);
+  const pts = line([[24, y0 + 2], [140, y0], [300, y0], [446, y0 - 1]], 400);   // 中段走直，好和拉伸段接上
   brush(x, pts, { w: 90, seed, head: 0.08, headK: 0.55, dry: opt.dry || 0.84, streak: opt.streak == null ? 0.42 : opt.streak, tone: 0.25, rough: 0.045, bleed: 0.25, bristles: 34, color: '#000' });
-  return tint(c, '#fff');
+  return uniformMiddle(tint(c, '#fff'), 120);
+}
+
+// 三段拉伸的图：中段（cap 到 W - cap）每一列都一样（只沿竖直方向变化），拉多长、截多短都没有接缝；
+// 两个端头在靠近中段的 blend 像素里渐变成中段的样子。中段的样子取图正中一段的平均。
+function uniformMiddle(c, cap, blend) {
+  blend = blend || 56;
+  const W = c.width, H = c.height, x = c.getContext('2d');
+  const id = x.getImageData(0, 0, W, H), d = id.data;
+  const prof = new Float32Array(H), x0 = Math.round(W / 2 - 40), x1 = Math.round(W / 2 + 40);
+  for (let y = 0; y < H; y++) {
+    let sum = 0;
+    for (let X = x0; X < x1; X++) sum += d[(y * W + X) * 4 + 3];
+    prof[y] = sum / (x1 - x0);
+  }
+  for (let y = 0; y < H; y++) {
+    for (let X = 0; X < W; X++) {
+      let k;   // 0 = 原图，1 = 中段
+      if (X >= cap && X < W - cap) k = 1;
+      else if (X < cap) k = smooth(cap - blend, cap, X);
+      else k = 1 - smooth(W - cap, W - cap + blend, X);
+      const i = (y * W + X) * 4;
+      d[i] = d[i + 1] = d[i + 2] = 255;
+      d[i + 3] = Math.round(d[i + 3] * (1 - k) + prof[y] * k);
+    }
+  }
+  x.putImageData(id, 0, 0);
+  return c;
 }
 
 // 空心按钮：毛笔勾的一圈
 function btnRing(A, seed) {
   const W = 480, H = 120, c = A.canvas(W, H), x = c.getContext('2d');
-  const top = line([[30, 22], [160, 19], [320, 21], [452, 18]], 260);
-  const bot = line([[452, 100], [320, 102], [160, 99], [28, 101]], 260);
+  const top = line([[30, 21], [160, 20], [320, 20], [452, 19]], 260);
+  const bot = line([[452, 100], [320, 100], [160, 100], [28, 101]], 260);
   const lft = line([[34, 16], [22, 60], [32, 104]], 80);
   const rgt = line([[446, 14], [458, 58], [448, 104]], 80);
   brush(x, top, { w: 7, seed, tail: 'point', dry: 0.85, head: 0.3, bleed: 0.2, color: '#000' });
   brush(x, bot, { w: 7, seed: seed + 1, tail: 'point', dry: 0.85, head: 0.3, bleed: 0.2, color: '#000' });
   brush(x, lft, { w: 6, seed: seed + 2, tail: 'point', dry: 0.6, head: 0.2, bleed: 0.2, color: '#000' });
   brush(x, rgt, { w: 6, seed: seed + 3, tail: 'point', dry: 0.6, head: 0.2, bleed: 0.2, color: '#000' });
-  return tint(c, '#fff');
+  return uniformMiddle(tint(c, '#fff'), 120);
 }
 
 // ---------- 面板（九宫格，图 120×120，四边各 40） ----------
@@ -643,8 +670,6 @@ function logo(A, W, H, fam) {
   const sizes = [1.0, 0.9, 1.08, 0.95, 1.0, 0.92], rots = [-0.05, 0.035, -0.03, 0.04, -0.02, 0.03], dys = [-0.02, 0.07, -0.03, 0.05, 0, 0.04];
   const step = size * 0.9, blockW = step * (n - 1) + size + size * SEAL * 0.85;
   const x0 = (W - blockW) / 2 + size / 2, cy = H * 0.5;
-  // 底下一抹淡墨
-  brush(x, line([[x0 - size * 0.45, cy + size * 0.24], [W * 0.45, cy + size * 0.2], [x0 + step * (n - 1) + size * 0.4, cy + size * 0.22]], 300), { w: size * 0.3, seed: 3, color: 'rgba(40,38,34,0.12)', dry: 0.55, streak: 0.55, bristles: 30, bleed: 0.4 });
   const glyph = (cx2, i, color) => inkText(A, W, H, g => {
     g.save(); g.translate(cx2, cy + dys[i % 6] * size); g.rotate(rots[i % 6]);
     g.font = Math.round(size * sizes[i % 6]) + 'px "' + fam + '"'; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -798,7 +823,7 @@ function writeManifest(A) {
   const D = {
     paper: { usage: '宣纸纹理，四边无缝，平铺（Cocos: Sprite TILED）。整屏背景、面板纸面都铺它', display: '按原像素平铺（3 倍屏上 128×128 逻辑像素一块）' },
     title: { usage: '标题页整屏背景（纸 + 日 + 远山 + 小舟），铺满裁切、底边对齐', display: '宽 ≥ 屏宽，等比放大' },
-    brush: { usage: '按钮底：一笔横画，白色蒙版，用颜色乘出 ink / red / paper（Sprite.color）。左右端头不拉伸，中间横向拉伸', border: [120, 0, 120, 0], tint: true, display: '节点高 = 按钮高 × 1.22（笔身约占图高 80%），节点宽 = 按钮宽 + 按钮高 × 0.12，居中' },
+    brush: { usage: '按钮底：一笔横画，白色蒙版，用颜色乘出 ink / red / paper（Sprite.color）。左右端头不拉伸，中间横向拉伸（中段每一列都一样，拉多长都没有接缝；按钮很短时把端头整段压窄，不要裁）', border: [120, 0, 120, 0], tint: true, display: '节点高 = 按钮高 × 1.22（笔身约占图高 80%），节点宽 = 按钮宽 + 按钮高 × 0.12，居中' },
     ring: { usage: '空心按钮（ghost）：毛笔勾的一圈，白色蒙版', border: [120, 0, 120, 0], tint: true, display: '同 brush' },
     panel: { usage: '纸卡片：毛边、做旧的边、内框细线、投影。中心是平色，叠一层 paper 纹理（38% 不透明）更像纸', border: [40, 40, 40, 40], pad: [8, 8, 8, 8], display: '节点每边比卡片大 pad/3 ≈ 2.7 逻辑像素' },
     'panel-ink': { usage: '深色卡片（选中的部位卡等），上面的字用 #f6efdf', border: [40, 40, 40, 40], pad: [8, 8, 8, 8] },

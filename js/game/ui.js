@@ -113,13 +113,13 @@ function nine(x, im, X, Y, W, H, s) {
 function three(x, im, X, Y, W, H, cap) {
   const iw = im.width, ih = im.height;
   const e = Math.min(cap * H / ih, W / 2);
-  const sc = cap * Math.min(1, (W / 2) / (cap * H / ih));
   const a = snap(X + e), b = snap(X + W - e);
-  x.drawImage(im, 0, 0, sc, ih, X, Y, a - X, H);
+  // 很短的按钮：端头整段横向压窄（不裁），端头和中段接的地方才一样
+  x.drawImage(im, 0, 0, cap, ih, X, Y, a - X, H);
   // 中间比原图窄时只取靠右端头的一段（和收笔接得上），不要把整段压扁，压扁会出一道深色
   const mw = Math.min(iw - 2 * cap, (b - a) * ih / H);
   if (b > a) x.drawImage(im, iw - cap - mw, 0, mw, ih, a, Y, b - a, H);
-  x.drawImage(im, iw - sc, 0, sc, ih, b, Y, X + W - b, H);
+  x.drawImage(im, iw - cap, 0, cap, ih, b, Y, X + W - b, H);
 }
 
 // 宣纸纹理铺满一块（逻辑坐标；纹理按原像素大小平铺）

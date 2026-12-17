@@ -53,8 +53,8 @@
       "file": "brush.png",
       "w": 480,
       "h": 120,
-      "bytes": 22937,
-      "usage": "按钮底：一笔横画，白色蒙版，用颜色乘出 ink / red / paper（Sprite.color）。左右端头不拉伸，中间横向拉伸",
+      "bytes": 12697,
+      "usage": "按钮底：一笔横画，白色蒙版，用颜色乘出 ink / red / paper（Sprite.color）。左右端头不拉伸，中间横向拉伸（中段每一列都一样，拉多长都没有接缝；按钮很短时把端头整段压窄，不要裁）",
       "border": [
         120,
         0,
@@ -68,7 +68,7 @@
       "file": "ring.png",
       "w": 480,
       "h": 120,
-      "bytes": 8752,
+      "bytes": 5700,
       "usage": "空心按钮（ghost）：毛笔勾的一圈，白色蒙版",
       "border": [
         120,
@@ -288,7 +288,7 @@
       "file": "logo.png",
       "w": 720,
       "h": 300,
-      "bytes": 158236,
+      "bytes": 148479,
       "usage": "游戏名书法 + 印章（名字来自 js/game/brand.js，改名后重新生成）",
       "display": "宽 = 屏宽 × 0.8，高按比例"
     },
@@ -296,7 +296,7 @@
       "file": "share.jpg",
       "w": 500,
       "h": 400,
-      "bytes": 18970,
+      "bytes": 18897,
       "usage": "进包的转发图（5:4）",
       "display": "500×400"
     }
