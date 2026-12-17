@@ -1,0 +1,1400 @@
+{
+ "version": 1,
+ "regen": "node tools/make-assets.js world（画法和这份清单都在 tools/assets/world.js）",
+ "units": "世界单位米，y 向上；屏幕像素指逻辑像素，k0 = 屏宽 / 10 像素每米",
+ "layout": {
+  "pxPerMeter": "k0 = 屏幕宽 / 10（375 宽的屏是 37.5）",
+  "horizon": "比赛画面高度的 62% 处（镜头跟着的车身就在这条线上）",
+  "layers": {
+   "far": {
+    "scale": 2,
+    "parallaxX": 0.06,
+    "parallaxY": 0.05,
+    "bottom": 46,
+    "note": "贴图放大 2 倍画（1024×256 屏幕像素）"
+   },
+   "mist1": {
+    "scale": 1,
+    "parallaxX": 0.1,
+    "parallaxY": 0.08,
+    "bottom": 14,
+    "alpha": 0.55,
+    "driftX": -6,
+    "note": "远山和中景之间的雾带，随时间往左飘"
+   },
+   "mid": {
+    "scale": 1,
+    "parallaxX": 0.18,
+    "parallaxY": 0.15,
+    "bottom": 40
+   },
+   "mist2": {
+    "scale": 1,
+    "parallaxX": 0.3,
+    "parallaxY": 0.25,
+    "bottom": 34,
+    "alpha": 0.6,
+    "driftX": -10
+   },
+   "near": {
+    "scale": 1,
+    "parallaxX": 0.42,
+    "parallaxY": 0.35,
+    "bottom": 52
+   }
+  },
+  "layerRule": "层的底边屏幕 y = horizon + bottom + 镜头世界 y × k0 × parallaxY；横向偏移 = -镜头世界 x × k0 × parallaxX（对贴图宽取模，横向平铺）。每层下面接着铺满“雾”：纸色 fog、不透明度 = 该层 fogAlpha，一直铺到画面底，这样层的下边看不出接缝。",
+  "order": [
+   "sky 天空渐变",
+   "sun 太阳",
+   "birds 飞鸟",
+   "far + 雾",
+   "mist1",
+   "mid + 雾",
+   "mist2",
+   "near + 雾",
+   "rain clouds 雨区乌云",
+   "rain curtain 雨幕",
+   "ground 地面（底色 → ground 纹理 → wash 条带 → edge 墨线 → 苔点）",
+   "deco 背后的装饰",
+   "stele/gate 起点终点",
+   "pickups 道具匣",
+   "fx back 尘土",
+   "car 车",
+   "water 水（盖在车上）",
+   "fx front 水花墨点",
+   "rain 雨丝",
+   "foreground grass 前景草",
+   "paper 宣纸纹理（全画面，很淡）"
+  ]
+ },
+ "chapterTheme": [
+  "c1",
+  "c2",
+  "c3",
+  "c4"
+ ],
+ "chapterThemeNote": "levels.js 的章节序号 → 主题：第一章 c1、第二章 c2、第三章 c3、第四章 c4",
+ "endless": {
+  "cycle": [
+   "c1",
+   "c2",
+   "c3",
+   "c4"
+  ],
+  "every": 400,
+  "blend": 30,
+  "note": "无尽和每日：按车跑过的距离每 400 米换一个主题，交界处 30 米内两套远景按距离交叉淡入"
+ },
+ "themes": {
+  "c1": {
+   "name": "春山淡墨",
+   "chapters": [
+    0
+   ],
+   "seed": 11,
+   "sky": [
+    [
+     0,
+     "#e7ddc6"
+    ],
+    [
+     0.55,
+     "#f0e8d6"
+    ],
+    [
+     1,
+     "#f4eee0"
+    ]
+   ],
+   "fog": "#f2ecdc",
+   "sun": {
+    "x": 0.78,
+    "y": -150,
+    "r": 17,
+    "alpha": 0.85
+   },
+   "birds": 3,
+   "ground": {
+    "fill": "#e6dbbf",
+    "tex": 0.9,
+    "wash": "rgba(72,84,70,1)",
+    "line": "#1f1d1a",
+    "moss": "#2a2f26"
+   },
+   "water": {
+    "top": "rgba(150,176,178,0.5)",
+    "bottom": "rgba(70,96,104,0.62)",
+    "line": "rgba(250,250,244,0.85)"
+   },
+   "deco": [
+    [
+     "grass",
+     4
+    ],
+    [
+     "flowers",
+     2
+    ],
+    [
+     "tree",
+     2
+    ],
+    [
+     "blossom",
+     2
+    ],
+    [
+     "willow",
+     1
+    ],
+    [
+     "pine2",
+     1
+    ],
+    [
+     "rock",
+     1.5
+    ],
+    [
+     "rock3",
+     1.5
+    ]
+   ],
+   "density": 0.55,
+   "ambient": {
+    "kind": "petal",
+    "count": 10,
+    "note": "桃花瓣从右上往左下飘"
+   }
+  },
+  "c2": {
+   "name": "江河烟雨",
+   "chapters": [
+    1
+   ],
+   "seed": 23,
+   "sky": [
+    [
+     0,
+     "#d5d9d5"
+    ],
+    [
+     0.55,
+     "#e3e4de"
+    ],
+    [
+     1,
+     "#ebeae2"
+    ]
+   ],
+   "fog": "#ebeae2",
+   "sun": {
+    "x": 0.7,
+    "y": -160,
+    "r": 20,
+    "alpha": 0.28
+   },
+   "birds": 2,
+   "ground": {
+    "fill": "#dcd9c9",
+    "tex": 0.9,
+    "wash": "rgba(60,76,78,1)",
+    "line": "#1d2022",
+    "moss": "#263030"
+   },
+   "water": {
+    "top": "rgba(140,166,170,0.52)",
+    "bottom": "rgba(60,84,92,0.66)",
+    "line": "rgba(245,248,246,0.85)"
+   },
+   "deco": [
+    [
+     "reeds",
+     3
+    ],
+    [
+     "grass",
+     3
+    ],
+    [
+     "willow",
+     2
+    ],
+    [
+     "bamboo",
+     1.5
+    ],
+    [
+     "rock",
+     1.5
+    ],
+    [
+     "rock3",
+     1
+    ]
+   ],
+   "density": 0.5,
+   "ambient": {
+    "kind": "mist",
+    "count": 2,
+    "note": "多一条更低的雾带，飘得快一点"
+   }
+  },
+  "c3": {
+   "name": "峡谷赭石",
+   "chapters": [
+    2
+   ],
+   "seed": 37,
+   "sky": [
+    [
+     0,
+     "#e8d4b0"
+    ],
+    [
+     0.55,
+     "#efe1c6"
+    ],
+    [
+     1,
+     "#f2e7d0"
+    ]
+   ],
+   "fog": "#f1e6cf",
+   "sun": {
+    "x": 0.8,
+    "y": -130,
+    "r": 24,
+    "alpha": 0.6
+   },
+   "birds": 2,
+   "ground": {
+    "fill": "#e2cba2",
+    "tex": 1,
+    "wash": "rgba(96,62,40,1)",
+    "line": "#221a15",
+    "moss": "#3a2a1e"
+   },
+   "water": {
+    "top": "rgba(150,160,150,0.5)",
+    "bottom": "rgba(84,90,80,0.64)",
+    "line": "rgba(250,244,230,0.85)"
+   },
+   "deco": [
+    [
+     "rock",
+     3
+    ],
+    [
+     "rock2",
+     2
+    ],
+    [
+     "rock3",
+     3
+    ],
+    [
+     "pine",
+     1.5
+    ],
+    [
+     "pine2",
+     1.5
+    ],
+    [
+     "grass2",
+     2
+    ],
+    [
+     "bare",
+     1
+    ]
+   ],
+   "density": 0.5,
+   "ambient": {
+    "kind": "birds",
+    "count": 2,
+    "note": "两只鹰在远处慢慢盘旋"
+   }
+  },
+  "c4": {
+   "name": "风雨暮色",
+   "chapters": [
+    3
+   ],
+   "seed": 41,
+   "sky": [
+    [
+     0,
+     "#8f8f8c"
+    ],
+    [
+     0.45,
+     "#c9bfae"
+    ],
+    [
+     1,
+     "#ead7b8"
+    ]
+   ],
+   "fog": "#e9dcc4",
+   "sun": {
+    "x": 0.74,
+    "y": -60,
+    "r": 22,
+    "alpha": 0.9,
+    "behindFar": true
+   },
+   "birds": 0,
+   "ground": {
+    "fill": "#d3c8b2",
+    "tex": 1,
+    "wash": "rgba(40,44,48,1)",
+    "line": "#141618",
+    "moss": "#1d2022"
+   },
+   "water": {
+    "top": "rgba(120,136,140,0.55)",
+    "bottom": "rgba(46,58,66,0.7)",
+    "line": "rgba(240,236,226,0.8)"
+   },
+   "deco": [
+    [
+     "bare-wind",
+     2
+    ],
+    [
+     "bamboo",
+     2
+    ],
+    [
+     "grass2",
+     3
+    ],
+    [
+     "rock",
+     1.5
+    ],
+    [
+     "rock3",
+     1.5
+    ]
+   ],
+   "density": 0.5,
+   "clouds": true,
+   "ambient": {
+    "kind": "leaf",
+    "count": 8,
+    "note": "墨色落叶被风往左吹，偶尔一道闪电（全画面纸色 0.2 闪 0.12 秒）"
+   }
+  }
+ },
+ "deco": {
+  "cell": 2.6,
+  "hash": "h(i, n) = fract(sin(i × 127.1 + theme.seed × 311.7 + n × 74.7) × 43758.5453)，i = floor(x / cell)；n 区分用途：0 有没有、1 选哪种、2 在格子里的位置、3 大小、4 是否镜像",
+  "rule": "格子 i 里：h(i,0) < theme.density 才放；种类按 theme.deco 的权重用 h(i,1) 选；x = (i + 0.15 + 0.7 × h(i,2)) × cell；缩放 0.8 + 0.4 × h(i,3)；h(i,4) < 0.5 左右镜像。底边 y = 贴图宽度范围内三个点的地面高度取最小，再往下沉 0.08 米。",
+  "avoid": [
+   "水池 [x0 - 0.6, x1 + 0.6]（芦苇例外：只放在水池两岸 1.2 米以内）",
+   "坑和台阶（terrain.features 里 type 为 pit、steps 的段）",
+   "贴图宽度内地面高差超过 0.35 米的斜坡",
+   "道具箱前后 1.5 米",
+   "起点石碑 x < 1",
+   "终点牌坊 [finishX - 3, finishX + 3]"
+  ],
+  "pools": "每个水池两岸各放 1–2 丛芦苇（reeds），x = x0 + 0.3 和 x1 - 0.3，画在水的后面，水面盖住根部",
+  "foreground": "前景小草：格子 3.7 米，h < 0.3 时放一丛 grass2（缩放 0.6），画在车前面，不透明度 0.85；同样避开水池和坑",
+  "start": "stele：底边中点放在 x = -1.2 的地面上，按 ppm 缩放",
+  "finish": "gate：底边中点放在 finishX 的地面上，车从门下穿过（画在车后面）",
+  "pickups": "box-<道具>：中心在 (p.x, p.y)，上下浮动 sin(t×3 + x) × 0.12 米，左右摇 sin(t×2 + x) × 0.12 弧度；下面地上一块淡墨影子"
+ },
+ "textures": {
+  "c1-far": {
+   "file": "assets/world/c1-far.png",
+   "size": [
+    512,
+    128
+   ],
+   "bytes": 12695,
+   "kind": "layer",
+   "theme": "c1",
+   "use": "春山淡墨 · 远山",
+   "tileX": true,
+   "scale": 2,
+   "parallax": [
+    0.06,
+    0.05
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 46
+   },
+   "fogBelow": {
+    "color": "#f2ecdc",
+    "alpha": 0.55
+   }
+  },
+  "c1-mid": {
+   "file": "assets/world/c1-mid.png",
+   "size": [
+    1024,
+    224
+   ],
+   "bytes": 38535,
+   "kind": "layer",
+   "theme": "c1",
+   "use": "春山淡墨 · 中景山峦",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.18,
+    0.15
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 40
+   },
+   "fogBelow": {
+    "color": "#f2ecdc",
+    "alpha": 0.7
+   }
+  },
+  "c1-near": {
+   "file": "assets/world/c1-near.png",
+   "size": [
+    1024,
+    160
+   ],
+   "bytes": 39086,
+   "kind": "layer",
+   "theme": "c1",
+   "use": "春山淡墨 · 近景树石",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.42,
+    0.35
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 52
+   },
+   "fogBelow": {
+    "color": "#f2ecdc",
+    "alpha": 0.8
+   }
+  },
+  "c2-far": {
+   "file": "assets/world/c2-far.png",
+   "size": [
+    512,
+    128
+   ],
+   "bytes": 13368,
+   "kind": "layer",
+   "theme": "c2",
+   "use": "江河烟雨 · 远山",
+   "tileX": true,
+   "scale": 2,
+   "parallax": [
+    0.06,
+    0.05
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 46
+   },
+   "fogBelow": {
+    "color": "#ebeae2",
+    "alpha": 0.55
+   }
+  },
+  "c2-mid": {
+   "file": "assets/world/c2-mid.png",
+   "size": [
+    1024,
+    224
+   ],
+   "bytes": 35747,
+   "kind": "layer",
+   "theme": "c2",
+   "use": "江河烟雨 · 中景山峦",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.18,
+    0.15
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 40
+   },
+   "fogBelow": {
+    "color": "#ebeae2",
+    "alpha": 0.7
+   }
+  },
+  "c2-near": {
+   "file": "assets/world/c2-near.png",
+   "size": [
+    1024,
+    160
+   ],
+   "bytes": 28225,
+   "kind": "layer",
+   "theme": "c2",
+   "use": "江河烟雨 · 近景树石",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.42,
+    0.35
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 52
+   },
+   "fogBelow": {
+    "color": "#ebeae2",
+    "alpha": 0.8
+   }
+  },
+  "c3-far": {
+   "file": "assets/world/c3-far.png",
+   "size": [
+    512,
+    128
+   ],
+   "bytes": 11605,
+   "kind": "layer",
+   "theme": "c3",
+   "use": "峡谷赭石 · 远山",
+   "tileX": true,
+   "scale": 2,
+   "parallax": [
+    0.06,
+    0.05
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 46
+   },
+   "fogBelow": {
+    "color": "#f1e6cf",
+    "alpha": 0.55
+   }
+  },
+  "c3-mid": {
+   "file": "assets/world/c3-mid.png",
+   "size": [
+    1024,
+    224
+   ],
+   "bytes": 36771,
+   "kind": "layer",
+   "theme": "c3",
+   "use": "峡谷赭石 · 中景山峦",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.18,
+    0.15
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 40
+   },
+   "fogBelow": {
+    "color": "#f1e6cf",
+    "alpha": 0.7
+   }
+  },
+  "c3-near": {
+   "file": "assets/world/c3-near.png",
+   "size": [
+    1024,
+    160
+   ],
+   "bytes": 22831,
+   "kind": "layer",
+   "theme": "c3",
+   "use": "峡谷赭石 · 近景树石",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.42,
+    0.35
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 52
+   },
+   "fogBelow": {
+    "color": "#f1e6cf",
+    "alpha": 0.8
+   }
+  },
+  "c4-far": {
+   "file": "assets/world/c4-far.png",
+   "size": [
+    512,
+    128
+   ],
+   "bytes": 11363,
+   "kind": "layer",
+   "theme": "c4",
+   "use": "风雨暮色 · 远山",
+   "tileX": true,
+   "scale": 2,
+   "parallax": [
+    0.06,
+    0.05
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 46
+   },
+   "fogBelow": {
+    "color": "#e9dcc4",
+    "alpha": 0.55
+   }
+  },
+  "c4-mid": {
+   "file": "assets/world/c4-mid.png",
+   "size": [
+    1024,
+    224
+   ],
+   "bytes": 34552,
+   "kind": "layer",
+   "theme": "c4",
+   "use": "风雨暮色 · 中景山峦",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.18,
+    0.15
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 40
+   },
+   "fogBelow": {
+    "color": "#e9dcc4",
+    "alpha": 0.7
+   }
+  },
+  "c4-near": {
+   "file": "assets/world/c4-near.png",
+   "size": [
+    1024,
+    160
+   ],
+   "bytes": 20088,
+   "kind": "layer",
+   "theme": "c4",
+   "use": "风雨暮色 · 近景树石",
+   "tileX": true,
+   "scale": 1,
+   "parallax": [
+    0.42,
+    0.35
+   ],
+   "anchor": {
+    "to": "horizon",
+    "edge": "bottom",
+    "offset": 52
+   },
+   "fogBelow": {
+    "color": "#e9dcc4",
+    "alpha": 0.8
+   }
+  },
+  "mist": {
+   "file": "assets/world/mist.png",
+   "size": [
+    512,
+    64
+   ],
+   "bytes": 8634,
+   "kind": "layer",
+   "theme": "*",
+   "use": "雾带（纸色云絮，随时间飘）",
+   "tileX": true,
+   "scale": 1,
+   "layers": {
+    "mist1": {
+     "scale": 1,
+     "parallaxX": 0.1,
+     "parallaxY": 0.08,
+     "bottom": 14,
+     "alpha": 0.55,
+     "driftX": -6,
+     "note": "远山和中景之间的雾带，随时间往左飘"
+    },
+    "mist2": {
+     "scale": 1,
+     "parallaxX": 0.3,
+     "parallaxY": 0.25,
+     "bottom": 34,
+     "alpha": 0.6,
+     "driftX": -10
+    }
+   }
+  },
+  "cloud": {
+   "file": "assets/world/cloud.png",
+   "size": [
+    384,
+    128
+   ],
+   "bytes": 13469,
+   "kind": "sprite",
+   "theme": "*",
+   "use": "乌云（一朵，四周淡出，不平铺）：雨区上空从 x0 - 3 到 x1 + 3 每 6 米一朵（世界 x，视差 1），上下错开 0–20 像素，顶边在画面高 20% 处，左右镜像交替；第四章整段天上都有（不透明度 0.5），其它章只在雨区（0.85）",
+   "scale": 1,
+   "anchor": {
+    "to": "sky",
+    "edge": "top",
+    "offset": "画面高 × 0.2"
+   }
+  },
+  "sun": {
+   "file": "assets/world/sun.png",
+   "size": [
+    64,
+    64
+   ],
+   "bytes": 1267,
+   "kind": "sprite",
+   "theme": "*",
+   "use": "太阳（朱红圆）。位置见 themes.*.sun：x 为画面宽的比例，y 为相对地平线的屏幕像素，r 为半径",
+   "scale": "r / 30"
+  },
+  "bird": {
+   "file": "assets/world/bird.png",
+   "size": [
+    80,
+    24
+   ],
+   "bytes": 680,
+   "kind": "sprite",
+   "theme": "*",
+   "use": "飞鸟，两帧（左右各 40×24），0.25 秒换一帧；画在天上，视差 0.05，慢慢横飞",
+   "frames": 2,
+   "scale": 0.5
+  },
+  "ground": {
+   "file": "assets/world/ground.png",
+   "size": [
+    256,
+    256
+   ],
+   "bytes": 17451,
+   "kind": "pattern",
+   "theme": "*",
+   "use": "地面纹理：四方无缝，叠在每章的地面底色上（themes.*.ground.fill），不透明度 ground.tex；跟着世界移动",
+   "tileX": true,
+   "tileY": true,
+   "scale": 1
+  },
+  "wash": {
+   "file": "assets/world/wash.png",
+   "size": [
+    256,
+    64
+   ],
+   "bytes": 4045,
+   "kind": "strip",
+   "theme": "*",
+   "use": "地面边缘下的淡墨晕：沿地形顶边贴成条带，上边贴着地面线，往下 1.2 米渐淡；可以按 ground.wash 着色",
+   "tileX": true,
+   "meters": [
+    6.826666666666667,
+    1.2
+   ]
+  },
+  "edge": {
+   "file": "assets/world/edge.png",
+   "size": [
+    256,
+    24
+   ],
+   "bytes": 1477,
+   "kind": "strip",
+   "theme": "*",
+   "use": "地面顶上的毛笔墨线：沿地形折线贴成条带（中线就是地面线），粗细起伏、带飞白",
+   "tileX": true,
+   "meters": [
+    6.826666666666667,
+    0.26
+   ]
+  },
+  "water": {
+   "file": "assets/world/water.png",
+   "size": [
+    256,
+    64
+   ],
+   "bytes": 4806,
+   "kind": "strip",
+   "theme": "*",
+   "use": "水面：横向无缝，顶边对齐水面 level，往下 64 像素；再往下用 themes.*.water 的渐变填满到池底。贴图本身横向慢慢流动（每秒 6 像素）",
+   "tileX": true,
+   "scale": 1
+  },
+  "mud": {
+   "file": "assets/world/mud.png",
+   "size": [
+    256,
+    32
+   ],
+   "bytes": 2331,
+   "kind": "strip",
+   "theme": "*",
+   "use": "池底淤泥：贴在池底平的一段（terrain.pools 的 bottom），底边对齐池底",
+   "tileX": true,
+   "meters": [
+    6.826666666666667,
+    0.8533333333333334
+   ]
+  },
+  "paper": {
+   "file": "assets/world/paper.png",
+   "size": [
+    256,
+    256
+   ],
+   "bytes": 16592,
+   "kind": "pattern",
+   "theme": "*",
+   "use": "宣纸纹理：整个比赛画面最后叠一层（屏幕空间，不跟世界动），不透明度 1（纹理本身很淡）",
+   "tileX": true,
+   "tileY": true,
+   "scale": 1
+  },
+  "pine": {
+   "file": "assets/world/pine.png",
+   "size": [
+    157,
+    202
+   ],
+   "bytes": 7191,
+   "kind": "deco",
+   "theme": [
+    "c3"
+   ],
+   "use": "松（高）",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    2.8,
+    3.61
+   ]
+  },
+  "pine2": {
+   "file": "assets/world/pine2.png",
+   "size": [
+    157,
+    157
+   ],
+   "bytes": 5834,
+   "kind": "deco",
+   "theme": [
+    "c1",
+    "c3"
+   ],
+   "use": "斜松",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    2.8,
+    2.8
+   ]
+  },
+  "tree": {
+   "file": "assets/world/tree.png",
+   "size": [
+    135,
+    163
+   ],
+   "bytes": 6369,
+   "kind": "deco",
+   "theme": [
+    "c1"
+   ],
+   "use": "点叶树",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    2.41,
+    2.91
+   ]
+  },
+  "blossom": {
+   "file": "assets/world/blossom.png",
+   "size": [
+    135,
+    152
+   ],
+   "bytes": 6115,
+   "kind": "deco",
+   "theme": [
+    "c1"
+   ],
+   "use": "桃花树",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    2.41,
+    2.71
+   ]
+  },
+  "willow": {
+   "file": "assets/world/willow.png",
+   "size": [
+    157,
+    168
+   ],
+   "bytes": 10485,
+   "kind": "deco",
+   "theme": [
+    "c1",
+    "c2"
+   ],
+   "use": "柳",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    2.8,
+    3
+   ]
+  },
+  "bare": {
+   "file": "assets/world/bare.png",
+   "size": [
+    168,
+    168
+   ],
+   "bytes": 2511,
+   "kind": "deco",
+   "theme": [
+    "c3"
+   ],
+   "use": "枯树",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    3,
+    3
+   ]
+  },
+  "bare-wind": {
+   "file": "assets/world/bare-wind.png",
+   "size": [
+    180,
+    157
+   ],
+   "bytes": 2968,
+   "kind": "deco",
+   "theme": [
+    "c4"
+   ],
+   "use": "风里的枯树（往右倒）",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    3.21,
+    2.8
+   ]
+  },
+  "bamboo": {
+   "file": "assets/world/bamboo.png",
+   "size": [
+    101,
+    157
+   ],
+   "bytes": 3246,
+   "kind": "deco",
+   "theme": [
+    "c2",
+    "c4"
+   ],
+   "use": "竹",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    1.8,
+    2.8
+   ]
+  },
+  "grass": {
+   "file": "assets/world/grass.png",
+   "size": [
+    51,
+    31
+   ],
+   "bytes": 1322,
+   "kind": "deco",
+   "theme": [
+    "c1",
+    "c2"
+   ],
+   "use": "草丛",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    0.91,
+    0.55
+   ]
+  },
+  "grass2": {
+   "file": "assets/world/grass2.png",
+   "size": [
+    40,
+    24
+   ],
+   "bytes": 761,
+   "kind": "deco",
+   "theme": [
+    "c3",
+    "c4"
+   ],
+   "use": "矮草",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    0.71,
+    0.43
+   ]
+  },
+  "flowers": {
+   "file": "assets/world/flowers.png",
+   "size": [
+    51,
+    28
+   ],
+   "bytes": 1432,
+   "kind": "deco",
+   "theme": [
+    "c1"
+   ],
+   "use": "野花",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    0.91,
+    0.5
+   ]
+  },
+  "reeds": {
+   "file": "assets/world/reeds.png",
+   "size": [
+    79,
+    90
+   ],
+   "bytes": 2590,
+   "kind": "deco",
+   "theme": [
+    "c2"
+   ],
+   "use": "芦苇",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    1.41,
+    1.61
+   ]
+  },
+  "rock": {
+   "file": "assets/world/rock.png",
+   "size": [
+    62,
+    42
+   ],
+   "bytes": 1363,
+   "kind": "deco",
+   "theme": [
+    "c1",
+    "c2",
+    "c3",
+    "c4"
+   ],
+   "use": "石头",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    1.11,
+    0.75
+   ]
+  },
+  "rock2": {
+   "file": "assets/world/rock2.png",
+   "size": [
+    90,
+    62
+   ],
+   "bytes": 2073,
+   "kind": "deco",
+   "theme": [
+    "c3"
+   ],
+   "use": "大石",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    1.61,
+    1.11
+   ]
+  },
+  "rock3": {
+   "file": "assets/world/rock3.png",
+   "size": [
+    40,
+    24
+   ],
+   "bytes": 959,
+   "kind": "deco",
+   "theme": [
+    "c1",
+    "c2",
+    "c3",
+    "c4"
+   ],
+   "use": "小石",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ],
+   "meters": [
+    0.71,
+    0.43
+   ]
+  },
+  "stele": {
+   "file": "assets/world/stele.png",
+   "size": [
+    84,
+    107
+   ],
+   "bytes": 3165,
+   "kind": "marker",
+   "use": "起点石碑（刻“起”）",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ]
+  },
+  "gate": {
+   "file": "assets/world/gate.png",
+   "size": [
+    292,
+    258
+   ],
+   "bytes": 3544,
+   "kind": "marker",
+   "use": "终点牌坊（匾额“终”）",
+   "ppm": 56,
+   "pivot": [
+    0.5,
+    1
+   ]
+  },
+  "box-swap": {
+   "file": "assets/world/box-swap.png",
+   "size": [
+    96,
+    96
+   ],
+   "bytes": 2669,
+   "kind": "pickup",
+   "use": "道具匣（木匣 + 印章「换」）",
+   "ppm": 80,
+   "pivot": [
+    0.5,
+    0.5
+   ]
+  },
+  "box-ball": {
+   "file": "assets/world/box-ball.png",
+   "size": [
+    96,
+    96
+   ],
+   "bytes": 2570,
+   "kind": "pickup",
+   "use": "道具匣（木匣 + 印章「球」）",
+   "ppm": 80,
+   "pivot": [
+    0.5,
+    0.5
+   ]
+  },
+  "box-skill": {
+   "file": "assets/world/box-skill.png",
+   "size": [
+    96,
+    96
+   ],
+   "bytes": 2724,
+   "kind": "pickup",
+   "use": "道具匣（木匣 + 印章「技」）",
+   "ppm": 80,
+   "pivot": [
+    0.5,
+    0.5
+   ]
+  },
+  "dot": {
+   "file": "assets/world/dot.png",
+   "size": [
+    32,
+    32
+   ],
+   "bytes": 716,
+   "kind": "particle",
+   "use": "软墨点：尘土、墨晕（放大、淡出）",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "inkdrop": {
+   "file": "assets/world/inkdrop.png",
+   "size": [
+    24,
+    24
+   ],
+   "bytes": 430,
+   "kind": "particle",
+   "use": "墨滴：落地、起跳溅起的墨点",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "splash": {
+   "file": "assets/world/splash.png",
+   "size": [
+    16,
+    16
+   ],
+   "bytes": 730,
+   "kind": "particle",
+   "use": "水花水珠",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "ring": {
+   "file": "assets/world/ring.png",
+   "size": [
+    64,
+    64
+   ],
+   "bytes": 2834,
+   "kind": "particle",
+   "use": "墨圈：水纹、落地冲击、变大技能的墨晕（压扁成椭圆就是水纹）",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "streak": {
+   "file": "assets/world/streak.png",
+   "size": [
+    128,
+    12
+   ],
+   "bytes": 1033,
+   "kind": "particle",
+   "use": "干笔线：冲刺的速度线、飞行的风线",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "rain": {
+   "file": "assets/world/rain.png",
+   "size": [
+    6,
+    48
+   ],
+   "bytes": 377,
+   "kind": "particle",
+   "use": "雨丝（竖直，按风向转约 -5°）",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "petal": {
+   "file": "assets/world/petal.png",
+   "size": [
+    16,
+    12
+   ],
+   "bytes": 305,
+   "kind": "particle",
+   "use": "桃花瓣（第一章飘落）",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  },
+  "leaf": {
+   "file": "assets/world/leaf.png",
+   "size": [
+    16,
+    12
+   ],
+   "bytes": 262,
+   "kind": "particle",
+   "use": "墨色落叶（第四章被风吹）",
+   "scale": 0.5,
+   "note": "参数见 README.md"
+  }
+ }
+}
