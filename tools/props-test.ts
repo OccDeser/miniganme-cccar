@@ -10,6 +10,7 @@ import { makeWorld, makeCar, fillCar, frame, lineY, DT } from './props-world';
 import type { TestWorld, Car, Cam, CarOpt } from './props-world';
 import type { PropDef, Pt } from '../js/core/props';
 import { b2ParticleFlag } from '@box2d/particles/dist/particles/src';
+import { mulberry32 } from '../js/core/rng';
 
 const args = process.argv.slice(2);
 const oi = args.indexOf('--out');
@@ -39,7 +40,10 @@ function check(scene: string, name: string, ok: boolean, msg: string) {
   results.push({ scene, name, ok, msg });
   console.log((ok ? '  ✓ ' : '  ✗ ') + name + '：' + msg);
 }
+// 粒子系统内部排序用 Math.random 挑基准，每个场景开始前换成固定种子的，结果才可复现（同 sim.js、calib-test.js）
+const seeded = (name: string) => { let h = 7; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; Math.random = mulberry32(h); };
 function run(c: Case): Run {
+  seeded(c.name);
   const s = c.build(true), nf = c.frames ?? COLS, N = Math.round(c.seconds / DT), go = Math.round((c.go ?? 0.5) / DT);
   const row = createCanvas(FW * Math.min(nf, COLS), (FH + 2) * Math.ceil(nf / COLS));
   const rc = row.getContext('2d');
@@ -83,6 +87,7 @@ function sheet(scene: string, runs: [string, Run][]) {
 function bench(scene: string, c: Case, r: Run) {
   const row = { scene, world: r.worldMs, props: r.propsMs, particles: r.s.tw.ps.GetParticleCount(), base: undefined as number | undefined };
   if (BENCH) {
+    seeded(c.name);
     const s = c.build(false), N = r.steps, go = Math.round((c.go ?? 0.5) / DT);
     // each 里读机关状态的部分没有机关会出错，跳过（倒水、开车这些照做）
     for (let i = 0; i < N; i++) { if (i === go) for (const car of s.cars) car.drive(true); if (c.each) try { c.each(s); } catch (e) { /* 没有机关 */ } s.tw.step(); }
