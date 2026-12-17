@@ -13,7 +13,7 @@ const { createRecognizer } = require('../core/recognizer.js');
 const { createState } = require('./state.js');
 const { createAudio } = require('./audio.js');
 const { createAssets } = require('./assets.js');
-const { COLOR } = require('./draw.js');
+const { COLOR, setInkCanvas } = require('./draw.js');
 
 const SCENES = {
   loading: require('./scenes/loading.js'),
@@ -28,6 +28,7 @@ const FADE = 0.16;   // 淡出、淡入各多少秒
 
 function createGame(P) {
   const { ctx, W, H, dpr } = P;
+  setInkCanvas(P.createOffscreen ? (w, h) => P.createOffscreen(w, h) : null, dpr);   // 毛笔字贴图缓存
   const state = createState(P);
   const G = {
     P, ctx, W, H, dpr,
