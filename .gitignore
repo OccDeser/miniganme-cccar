@@ -12,3 +12,6 @@ desktop.ini
 .vscode/
 .idea/
 *.log
+
+# 测试截图
+shots/
