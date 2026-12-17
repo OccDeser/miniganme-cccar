@@ -5,6 +5,7 @@
   "scripts": {
     "sim": "node tools/sim.js",
     "ui": "node tools/ui-test.js",
+    "ui-modes": "node tools/ui-test-modes.js",
     "assets": "node tools/make-assets.js"
   },
   "devDependencies": {
