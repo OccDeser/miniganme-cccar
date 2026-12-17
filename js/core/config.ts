@@ -1,5 +1,5 @@
 // 所有可调的数值都在这里。单位：米、秒、千克（二维，“面积”代替体积）。
-module.exports = {
+const config = {
   // 字形
   WHEEL_RADIUS: 0.8,        // 轮子：最远笔画到轴心的距离
   WHEEL_HALF_THICK: 0.075,  // 轮子笔画半宽
@@ -42,7 +42,7 @@ module.exports = {
   FLIP_RESET_AFTER: 2.5,    // 四脚朝天超过这么多秒，自动扶正
   STUCK_HINT_AFTER: 4,      // 这么久几乎没前进，提示玩家用道具
 
-  // 水（模型见 water.js）
+  // 水（模型见 water.ts）
   WATER_DENSITY: 12,        // 水动力系数（千克/平方米）：只用在阻力和划水（½ × 这个数 × 系数 × 长度 × 速度²）。
                             //   浮力和槽里的水的重量用 BUOY_DENSITY（和墨的密度自洽），见下面
   INK_SG: 1.6,              // 墨的比重（相对水）：笔画泡在水里只能托起自身重量的 1/1.6，光有笔画的字一定沉
@@ -87,7 +87,7 @@ module.exports = {
   BALL_WATER_PUSH: 14,      // 浮在水上时往前推的力
   BALL_BUOY: 2.0,           // 球在水里每平方米排开的水托起多少千克（球是空心的，单独调）
 
-  // 道具 · 技能（每种技能的持续时间在 skills.js）
+  // 道具 · 技能（每种技能的持续时间在 skills.ts）
   FLY_HEIGHT: 2.6,          // 飞行：离地高度
   FLY_SPEED: 8,
   DASH_ACCEL: 7,            // 冲刺：额外的向前加速度
@@ -106,5 +106,11 @@ module.exports = {
 
   PHYSICS_DT: 1 / 60,
 };
-// 水的静力密度（浮力、槽里的水的重量）：和墨自洽，墨比水重 INK_SG 倍
-module.exports.BUOY_DENSITY = module.exports.INK_DENSITY / module.exports.INK_SG;
+
+// config 是一个可以改的对象：JS 的 require 和调参工具直接改它的字段，所有模块读到的都是同一份。所以用 export =，不用具名导出
+const C = Object.assign(config, {
+  // 水的静力密度（浮力、槽里的水的重量）：和墨自洽，墨比水重 INK_SG 倍
+  BUOY_DENSITY: config.INK_DENSITY / config.INK_SG,
+});
+
+export = C;

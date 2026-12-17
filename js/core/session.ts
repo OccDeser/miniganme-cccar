@@ -1,20 +1,22 @@
 // 一局游戏的规则：开局前定好三个字，中途只能靠道具改变（换字、球、技能），路上能捡道具箱；计时、接雨、终点和评星。
 // 不依赖画面和平台，可以在 node 里直接跑。
-const C = require('./config.js');
-const LEVELS = require('./levels.js');
-const { skillOf } = require('./skills.js');
-const { buildTerrain } = require('./terrain.js');
-const { createPhysics } = require('./physics.js');
-const { createRain } = require('./rain.js');
-const { mulberry32 } = require('./rng.js');
-const { ENDLESS_STUCK_END } = require('./endless.js');
+import C = require('./config');
+import LEVELS = require('./levels');
+import { skillOf } from './skills';
+import { buildTerrain } from './terrain';
+import { createPhysics } from './physics';
+import { createRain } from './rain';
+import { mulberry32 } from './rng';
+import { ENDLESS_STUCK_END } from './endless';
+import type { EffectKind, Level, PartSpec, Role, Session, SessionEvent, Setup } from './types';
 
-const ROLES = ['rear', 'body', 'front'];
-const ROLE_NAME = { front: '前轮', rear: '后轮', body: '车身' };
+export { LEVELS };
+export const ROLES: Role[] = ['rear', 'body', 'front'];
+export const ROLE_NAME: Record<Role, string> = { front: '前轮', rear: '后轮', body: '车身' };
 
 // level：关卡序号，或者一份关卡定义（无尽模式、每日挑战）
 // setup：开局的三个字 { front, rear, body }，不给就用关卡默认的；opt.seed：雨的随机种子
-function createSession(level, setup, opt) {
+export function createSession(level: number | Level, setup?: Partial<Setup> | null, opt?: { seed?: number }): Session {
   opt = opt || {};
   const def = typeof level === 'object' ? level : LEVELS[level];
   const levelIndex = typeof level === 'object' ? -1 : level;
@@ -24,6 +26,7 @@ function createSession(level, setup, opt) {
   const rain = createRain(terrain, phys, opt.seed != null ? mulberry32(opt.seed) : Math.random);
   const items0 = def.items || {};
 
+  // 数据先放好，方法在下面一个个挂上去
   const s = {
     def, levelIndex, terrain, phys, rain,
     setup: Object.assign({}, start),
@@ -37,9 +40,9 @@ function createSession(level, setup, opt) {
     itemsUsed: 0,
     state: 'play',          // play / win / lose
     result: null,
-    events: [],             // 给画面层的提示：{ type, ... }
-  };
-  let acc = 0, lastEffect = null;
+    events: [] as SessionEvent[],   // 给画面层的提示：{ type, ... }
+  } as Session;
+  let acc = 0, lastEffect: EffectKind | null = null;
 
   const effect = () => phys.car.effect;
   s.effect = effect;
@@ -48,7 +51,7 @@ function createSession(level, setup, opt) {
   s.skillRoles = () => ROLES.filter(r => skillOf(s.parts[r]));
   s.canUse = item => s.state === 'play' && s.items[item] > 0 && !s.busy() && (item !== 'skill' || s.skillRoles().length > 0);
 
-  function apply(role, ch) {
+  function apply(role: Role, ch: PartSpec) {
     if (!phys.setPart(role, ch)) return false;
     s.parts[role] = ch;
     s.used.add(ch);
@@ -135,7 +138,7 @@ function createSession(level, setup, opt) {
     else if (def.endless && phys.car.stuckTime > ENDLESS_STUCK_END) finish(false);
   };
 
-  function finish(win) {
+  function finish(win: boolean) {
     if (s.swap) s.swap = null;
     s.state = win ? 'win' : 'lose';
     const rainCaught = rain.caught();
@@ -157,4 +160,3 @@ function createSession(level, setup, opt) {
   return s;
 }
 
-module.exports = { createSession, ROLES, ROLE_NAME, LEVELS };

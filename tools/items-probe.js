@@ -1,5 +1,5 @@
 // 测道具对某个障碍的效果：每种道具 × 几个触发位置。障碍从 x=10 开始。
-//   node tools/items-probe.js '{"t":"pit","w":3,"d":1.6}' [轮子] [车身]
+//   npx tsx tools/items-probe.js '{"t":"pit","w":3,"d":1.6}' [轮子] [车身]
 const { probe } = require('./probe.js');
 const seg = JSON.parse(process.argv[2]);
 const w = process.argv[3] || '十', b0 = process.argv[4] || '一';

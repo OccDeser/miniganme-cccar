@@ -1,10 +1,10 @@
 // 不开画面跑关卡，调数值用。
-//   node tools/sim.js                                   每关用默认的字、不用道具跑一遍
-//   node tools/sim.js 2-1 十口十                         第二章第一关（也可以写总序号 6），三个字依次是 后轮、车身、前轮
-//   node tools/sim.js 1 十口十 "20:ball,45:skill:body,60:swap:front:回"
-//                                                       车开到 20 米用球，45 米激活车身的技能，60 米把前轮换成「回」
-//   node tools/sim.js 1 十口十 auto                      卡住就自动用道具（先球，再技能，再换字）
-//   node tools/sim.js shapes                            看几个字的笔画面积、封闭面积、凹槽和重心
+//   npx tsx tools/sim.js                                   每关用默认的字、不用道具跑一遍
+//   npx tsx tools/sim.js 2-1 十口十                         第二章第一关（也可以写总序号 6），三个字依次是 后轮、车身、前轮
+//   npx tsx tools/sim.js 1 十口十 "20:ball,45:skill:body,60:swap:front:回"
+//                                                          车开到 20 米用球，45 米激活车身的技能，60 米把前轮换成「回」
+//   npx tsx tools/sim.js 1 十口十 auto                      卡住就自动用道具（先球，再技能，再换字）
+//   npx tsx tools/sim.js shapes                            看几个字的笔画面积、封闭面积、凹槽和重心
 const { createSession, LEVELS } = require('../js/core/session.js');
 const { buildShape } = require('../js/core/shape.js');
 const { skillOf } = require('../js/core/skills.js');

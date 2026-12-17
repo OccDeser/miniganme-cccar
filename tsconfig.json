@@ -1,0 +1,20 @@
+{
+  // 只做类型检查（npm run typecheck）。打包由 esbuild 做（tools/build.js），工具和测试用 tsx 跑。
+  // JS 文件（js/game、tools）先不检查，只参与模块解析和类型推断。
+  "compilerOptions": {
+    "target": "es2017",
+    "lib": ["es2017", "dom"],
+    "module": "commonjs",
+    "moduleResolution": "bundler",
+    "esModuleInterop": true,
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": []
+  },
+  "include": ["js", "tools"]
+}

@@ -1,16 +1,17 @@
 // 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽（按车身现在的倾角算）就算接到，槽满了接不住；车在球里时接不到。
-const C = require('./config.js');
+import C = require('./config');
+import type { Physics, Terrain, View } from './types';
 
 // rng：返回 0–1 随机数的函数；传固定种子的，模拟结果就可以重复
-function createRain(terrain, phys, rng) {
-  rng = rng || Math.random;
-  const drops = [];     // {x, y}
-  const splashes = [];  // {x, y, t}
+export function createRain(terrain: Terrain, phys: Physics, rng?: () => number) {
+  const rand = rng || Math.random;
+  const drops: { x: number; y: number }[] = [];
+  const splashes: { x: number; y: number; t: number }[] = [];
   let acc = 0, caught = 0;
   const vx = -1.2;      // 微微斜着落
 
   // view：镜头看到的世界范围 {x0, x1, top}
-  function update(dt, view) {
+  function update(dt: number, view: View) {
     // 生成
     for (const z of terrain.rains) {
       const x0 = Math.max(z.x0, view.x0 - 2), x1 = Math.min(z.x1, view.x1 + 4);
@@ -18,7 +19,7 @@ function createRain(terrain, phys, rng) {
       acc += C.RAIN_RATE * (x1 - x0) * dt;
       while (acc >= 1) {
         acc -= 1;
-        drops.push({ x: x0 + rng() * (x1 - x0), y: view.top + rng() * 3 });
+        drops.push({ x: x0 + rand() * (x1 - x0), y: view.top + rand() * 3 });
       }
     }
     const car = phys.car;
@@ -31,7 +32,7 @@ function createRain(terrain, phys, rng) {
       for (let k = 0; k < 2 && !hit; k++) {
         d.y -= half; d.x += vx * dt / 2;
         if (ball) {
-          if (Math.hypot(d.x - bc.x, d.y - bc.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
+          if (Math.hypot(d.x - bc!.x, d.y - bc!.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
         }
         const kind = ball ? 0 : phys.catchRain(d.x, d.y, C.DROP_VOLUME);
         if (kind === 2 || kind === 3) {
@@ -52,4 +53,3 @@ function createRain(terrain, phys, rng) {
   return { update, drops, splashes, vx, caught: () => caught };
 }
 
-module.exports = { createRain };

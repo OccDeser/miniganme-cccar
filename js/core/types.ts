@@ -1,0 +1,229 @@
+// 核心数据的类型。这里只有类型，没有运行时代码（用 import type 引入，打包后不留东西）。
+// 单位：米、秒、千克；局部坐标 y 向上。
+import type { Body, RevoluteJoint } from 'planck';
+import type { createPhysics } from './physics';
+import type { createRain } from './rain';
+import type { Hold, HoldBin, WaterInfo } from './water';
+
+// ---------------------------------------------------------------- 几何
+
+/** 点 [x, y]（米，y 向上）。字库原始坐标是 0–1024、y 向下，buildShape 里换算 */
+export type Pt = [number, number];
+/** 线段 [x0, y0, x1, y1]（米，局部坐标）：一笔拆成的直线段，也是碰撞体 */
+export type Seg = [number, number, number, number];
+
+export interface Box { x0: number; y0: number; x1: number; y1: number }
+
+// ---------------------------------------------------------------- 零件和形状
+
+/** 车上的三个部位 */
+export type Role = 'rear' | 'body' | 'front';
+/** 形状按什么算：轮子还是车身 */
+export type ShapeRole = 'wheel' | 'body';
+
+/** 一笔画零件：点列（米，y 向上）。预设零件还带着预设名 */
+export interface StrokeSpec { pts: Pt[]; name?: string }
+/** 零件说明：字、预设名（'circle'、'box'，见 presets.ts）或一笔画 { pts } */
+export type PartSpec = string | StrokeSpec;
+/** 三个部位各用什么 */
+export type Setup = Record<Role, PartSpec>;
+
+/** 形状的网格：0 空、1 实心（笔画）、2 封闭（被笔画围住，水进不去）、3 凹槽（开口朝上，能盛水） */
+export type CellKind = 0 | 1 | 2 | 3;
+
+/** 非空的格子（轮子不含凹槽格），x、y 是格子中心（局部坐标） */
+export interface Cells { x: Float32Array; y: Float32Array; kind: Uint8Array; n: number }
+/** 整张网格：雨滴查格子、water.ts 算各个倾角下的凹槽。kind 按 j * nx + i 存 */
+export interface Grid { x0: number; y0: number; nx: number; ny: number; kind: Uint8Array }
+
+/** 一个字或一笔画变成的物理形状（shape.ts 的 finish() 造出来） */
+export interface Shape {
+  char: string | null;        // 字；一笔画是 null
+  role: ShapeRole;
+  th: number;                 // 笔画半宽
+  strokes: Pt[][];            // 笔画（局部坐标），画面用
+  segs: Seg[];                // 碰撞体
+  bbox: Box;                  // 外接框，含笔画半宽
+  cells: Cells;
+  cellArea: number;
+  grid: Grid;
+  cell: number;               // 格子边长
+  cavity: number[];           // 车身端正时的凹槽格序号（cells 里的序号，低到高）
+  cavityArea: number;         // 车身端正时的凹槽面积（粗算；准确的容量用 water.capacity）
+  strokeArea: number;         // 墨的面积
+  inkLength: number;          // 笔画总长
+  mass: number;               // 零件的质量（千克）
+  reach: number;              // 离局部原点（轮子是轮轴）最远的距离，含笔画半宽
+  centroid: { x: number; y: number };   // 重心（按笔画长度均匀分布）
+  axleY: number;              // 轮轴在局部坐标里的高度
+  airArea: number;            // 密封气舱的面积
+  // 一笔画才有
+  id?: string;                // 缓存键
+  points?: Pt[];              // 处理过的点列
+  closed?: boolean;           // 首尾接上了（里面是密封气舱）
+  // water.ts 懒算以后挂在形状上的数据
+  water?: WaterInfo;
+  holdBins?: HoldBin[];
+}
+
+// ---------------------------------------------------------------- 车
+
+/** 一个部位：形状 + 刚体 */
+export interface Part {
+  role: ShapeRole;
+  shape: Shape;
+  body: Body;
+  scale: number;              // 现在碰撞体按多大比例装的
+  grow: number;               // 新换上的字从小长大：0–1
+  mul: number;                // 变大技能的倍数，逐步趋向 mulTarget
+  mulTarget: number;
+  joint: RevoluteJoint | null;
+  mudJ?: number;              // 本步压在泥上的冲量（post-solve 累计）
+  mudLoad?: number;           // 压在泥上的力（平滑过）
+}
+
+/** 正在生效的道具：kind 为 'ball' 或技能名，t 剩余秒数 */
+export interface Effect { kind: EffectKind; t: number; total: number }
+
+export interface Car {
+  body: Part; front: Part; rear: Part;
+  water: number;              // 车身凹槽里的水（面积），只读；水的状态在 hold 里
+  hold: Hold;
+  spilled: number;            // 本帧洒出的水，给画面做效果
+  spillAt: { x: number; y: number } | null;   // 最近一次从哪儿洒的
+  flipTime: number;
+  resets: number;
+  lastProgressX: number; stuckTime: number;
+  effect: Effect | null;      // 正在生效的道具
+  ball: { body: Body; R: number } | null;
+  ghost: boolean;             // 在球里：车不和任何东西碰撞
+  submerged: number;          // 本帧泡在水里的格子数
+  inMud?: boolean;            // 本帧有轮子陷在池底的泥里
+}
+
+export type Physics = ReturnType<typeof createPhysics>;
+export type Rain = ReturnType<typeof createRain>;
+
+// ---------------------------------------------------------------- 技能和道具
+
+export type SkillKind = 'fly' | 'dash' | 'jump' | 'float' | 'steady' | 'grow';
+export type ItemKind = 'swap' | 'ball' | 'skill';
+export type EffectKind = 'ball' | SkillKind;
+
+export interface SkillDef { name: string; time: number; chars: string; desc: string }
+export interface ItemDef { name: string; icon: string; desc: string }
+
+// ---------------------------------------------------------------- 关卡和地形
+
+/** 任何一段都可以下雨，中间可以放一个道具箱 */
+interface SegBase { rain?: boolean; pickup?: ItemKind }
+export interface FlatSeg extends SegBase { t: 'flat'; len: number }
+export interface SlopeSeg extends SegBase { t: 'slope'; len: number; rise: number }
+export interface HillsSeg extends SegBase { t: 'hills'; len: number; amp: number; n: number }
+export interface StepsSeg extends SegBase { t: 'steps'; n: number; h: number; w: number }
+export interface PitSeg extends SegBase { t: 'pit'; w: number; d: number; wall?: number }
+export interface WaterSeg extends SegBase { t: 'water'; w: number; d: number; slope?: number }
+/** 关卡里的一段地形（格式见 levels.ts 开头） */
+export type LevelSegment = FlatSeg | SlopeSeg | HillsSeg | StepsSeg | PitSeg | WaterSeg;
+
+export interface Level {
+  name: string;               // 关名
+  tip?: string;               // 开局提示
+  teach?: 'basics' | 'items'; // 新手引导
+  start: Setup;               // 默认的三个字（玩家开局前可以改）
+  items?: Partial<Record<ItemKind, number>>;   // 开局带的道具
+  targetTime: number;         // 两星时间
+  targetRain: number;         // 三星需要接到的雨滴数
+  timeLimit: number;          // 超时失败
+  segments: LevelSegment[];
+  endless?: boolean;          // 无尽模式、每日挑战
+  // 摊平成列表时加上
+  chapter?: number;           // 章节序号
+  index?: number;             // 在章节里的序号
+  id?: string;                // 如 1-3
+}
+
+export interface Chapter { name: string; desc: string; levels: Level[] }
+
+export type FeatureType = 'flat' | 'up' | 'down' | 'hills' | 'steps' | 'pit' | 'water' | 'finish';
+/** 每段地形的类型（用于预告） */
+export interface Feature { x0: number; x1: number; type: FeatureType; label: string }
+/** 水池：level 水面高度，bottom 池底，poly 水面多边形（沿池底走一圈） */
+export interface Pool { x0: number; x1: number; level: number; bottom: number; poly: Pt[] }
+export interface Zone { x0: number; x1: number }
+/** 道具箱：在这段地形的中间，悬在地面（或水面）上方 */
+export interface Pickup { x: number; y: number; item: ItemKind; taken: boolean }
+
+export interface Terrain {
+  points: Pt[];               // 地面折线
+  features: Feature[];
+  pools: Pool[];
+  rains: Zone[];              // 雨区
+  pickups: Pickup[];
+  finishX: number;
+  groundY(x: number): number; // 按 x 查地面高度（取同一 x 处最高的那段）
+  poolAt(x: number): Pool | null;
+  raining(x: number): boolean;
+}
+
+// ---------------------------------------------------------------- 一局
+
+/** 镜头看到的世界范围，用来只在附近下雨 */
+export interface View { x0: number; x1: number; top: number }
+
+/** 给画面层的提示 */
+export type SessionEvent =
+  | { type: 'changed'; role: Role; ch: PartSpec }
+  | { type: 'swap-end' }
+  | { type: 'effect'; kind: 'ball' }
+  | { type: 'effect'; kind: SkillKind; role: Role; ch: PartSpec }
+  | { type: 'effect-end'; kind: EffectKind }
+  | { type: 'pickup'; item: ItemKind }
+  | { type: 'win' }
+  | { type: 'lose' };
+
+export interface Result {
+  win: boolean; time: number; rain: number; stars: number;
+  changes: number; kinds: number; itemsUsed: number;
+  distance: number; endless: boolean;
+}
+
+/** 正在用“换字”：applied 是第一次换上的时间（真实秒数） */
+export interface SwapState { role: Role; applied: null | { at: number } }
+
+export type SwapResult = 'closed' | 'invalid' | 'applied' | 'corrected';
+
+export interface Session {
+  def: Level;
+  levelIndex: number;         // 关卡序号；无尽模式、每日挑战是 -1
+  terrain: Terrain;
+  phys: Physics;
+  rain: Rain;
+  setup: Setup;               // 开局的三个字
+  parts: Setup;               // 现在的三个字
+  items: Record<ItemKind, number>;
+  time: number;               // 游戏时间（慢放时走得慢）
+  realTime: number;
+  swap: SwapState | null;
+  changes: number;
+  used: Set<PartSpec>;
+  itemsUsed: number;
+  state: 'play' | 'win' | 'lose';
+  result: Result | null;
+  events: SessionEvent[];
+  effect(): Effect | null;
+  busy(): boolean;
+  skillRoles(): Role[];       // 车上带技能的部位
+  canUse(item: ItemKind): boolean;
+  beginSwap(role?: Role): boolean;
+  swapRole(role: Role): void;
+  swapWrite(ch: PartSpec): SwapResult;
+  endSwap(): void;
+  swapLeft(): number | null;
+  useBall(): boolean;
+  useSkill(role: Role): boolean;
+  update(dt: number, view?: View): void;
+  giveUp(): void;
+  progress(): number;
+  stuck(): boolean;
+}

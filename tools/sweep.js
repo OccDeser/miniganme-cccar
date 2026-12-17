@@ -1,5 +1,5 @@
 // 不改文件，临时改某关的参数跑小字池，迭代关卡用。
-//   node tools/sweep.js 1-3 "lv.segments[1].w=2.3" "lv.segments[1].w=2.6"
+//   npx tsx tools/sweep.js 1-3 "lv.segments[1].w=2.3" "lv.segments[1].w=2.6"
 // 每个参数是一段 JS（变量 lv 是这关的定义），各跑一次；不给参数就跑原样。
 // 环境变量 POOL=full 用完整字池；SCRIPT 指定道具脚本。
 const { LEVELS } = require('../js/core/session.js');

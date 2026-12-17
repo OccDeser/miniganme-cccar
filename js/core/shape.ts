@@ -1,12 +1,14 @@
 // 把一个字变成物理形状。只看字形：
 //   segs   每一笔拆成的直线段（碰撞体）
 //   cells  把字框切成小格：实心（笔画）、封闭（被笔画围住，水进不去）、凹槽（开口朝上，能盛水）
-// 浮力、接雨、重心都从这些数据算，和字的意思无关（水的模型在 water.js）。
-const glyphs = require('./glyphs.js');
-const C = require('./config.js');
+// 浮力、接雨、重心都从这些数据算，和字的意思无关（水的模型在 water.ts）。
+import glyphs = require('./glyphs');
+import C = require('./config');
+import { preset } from './presets';
+import type { PartSpec, Pt, Seg, Shape, ShapeRole } from './types';
 
-// 道格拉斯-普克简化
-function simplify(p, eps) {
+// 道格拉斯-普克简化。simplify、rectify 也给界面画字用（界面里的字和车的零件是同一套几何笔画）
+export function simplify(p: Pt[], eps: number): Pt[] {
   if (p.length < 3) return p;
   const a = p[0], b = p[p.length - 1];
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-9;
@@ -23,7 +25,7 @@ function simplify(p, eps) {
 // segs 已在局部坐标（y 向上）；返回网格信息。
 // 车身构建要调 12 次（另外 11 次算各倾角的容量），iOS 没有 JIT，所以这里全用类型化数组、不建闭包；
 // 每一步的算术和逐格、逐段查的写法完全一样，结果逐位相同
-function classify(segs, th, cs, x0, y0, nx, ny) {
+function classify(segs: Seg[], th: number, cs: number, x0: number, y0: number, nx: number, ny: number): Uint8Array {
   const N = nx * ny, kind = new Uint8Array(N);
   // 实心格：离某一段的距离小于半宽。每段只查它外接框（加半宽，再多留一格）里的格子
   for (const s of segs) {
@@ -48,14 +50,14 @@ function classify(segs, th, cs, x0, y0, nx, ny) {
   // 外面够不到的空格 = 封闭；水位高于自身的空格 = 凹槽候选。
   // 每个水位一个栈（用 next 串起来）；一格第一次被推进来时的水位就是它的最终水位，和处理顺序无关
   const level = new Int16Array(N).fill(-1), next = new Int32Array(N), head = new Int32Array(ny).fill(-1);
-  const push = (k, h) => { if (level[k] < 0 && kind[k] === 0) { level[k] = h; next[k] = head[h]; head[h] = k; } };
+  const push = (k: number, h: number) => { if (level[k] < 0 && kind[k] === 0) { level[k] = h; next[k] = head[h]; head[h] = k; } };
   for (let j = 0; j < ny; j++) { push(j * nx, j); push(j * nx + nx - 1, j); }
   for (let i = 0; i < nx; i++) { push(i, 0); push((ny - 1) * nx + i, ny - 1); }
   for (let h = 0; h < ny; h++) {
     while (head[h] >= 0) {
       const k = head[h]; head[h] = next[k];
       const j = (k / nx) | 0, i = k - j * nx;
-      let v, w;
+      let v: number, w: number;
       if (i > 0) { v = k - 1; if (level[v] < 0 && kind[v] === 0) { w = h > j ? h : j; level[v] = w; next[v] = head[w]; head[w] = v; } }
       if (i < nx - 1) { v = k + 1; if (level[v] < 0 && kind[v] === 0) { w = h > j ? h : j; level[v] = w; next[v] = head[w]; head[w] = v; } }
       if (j > 0) { v = k - nx; if (level[v] < 0 && kind[v] === 0) { w = h > j - 1 ? h : j - 1; level[v] = w; next[v] = head[w]; head[w] = v; } }
@@ -95,12 +97,16 @@ function classify(segs, th, cs, x0, y0, nx, ny) {
 // 相近的横（y）、相近的竖（x）对齐成一条 → 端点离别的段近的，延长/截到那条线上（拐角闭合、丁字接严）。
 // segs 是 [x0,y0,x1,y1]（米），size 是字形大小（车身长边 / 轮子直径）。返回新的 segs。
 const DIR_H = 1, DIR_V = 2;
-function rectify(segs, size) {
+// 规整时的一段：a、b 是折线 l 上相邻的两个顶点（同一个数组，改它就是改折线），d 是方向（横、竖或都不是 0）
+interface Edge { a: Pt; b: Pt; l: Pt[]; d: number }
+// 端点要吸附到哪儿：[横/竖线, 1 改 y / 0 改 x] 或 [null, 斜线上最近的点 x, y]
+type Snap = [Edge, 0 | 1] | [null, number, number];
+export function rectify(segs: Seg[], size: number): Seg[] {
   const tol = Math.sin(16 * Math.PI / 180);
-  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   // segs → 折线（首尾相接的段拼回去）
-  const lines = [];
-  let cur = null;
+  const lines: Pt[][] = [];
+  let cur: Pt[] | null = null;
   for (const s of segs) {
     if (cur) {
       const l = cur[cur.length - 1];
@@ -111,7 +117,7 @@ function rectify(segs, size) {
   }
   // 1) 起收笔的小钩
   const hook = size * 0.09;
-  const trim = (l) => {
+  const trim = (l: Pt[]) => {
     const orig = l[0].slice();
     let cut = false;
     while (l.length > 2 && len(l[0], l[1]) < hook) { l.shift(); cut = true; }
@@ -133,16 +139,16 @@ function rectify(segs, size) {
     if (Math.abs(b[1] - a[1]) / L < tol) { const y = (a[1] + b[1]) / 2; a[1] = b[1] = y; }
     else if (Math.abs(b[0] - a[0]) / L < tol) { const x = (a[0] + b[0]) / 2; a[0] = b[0] = x; }
   }
-  const dirOf = (a, b) => (a[1] === b[1] && a[0] !== b[0] ? DIR_H : a[0] === b[0] && a[1] !== b[1] ? DIR_V : 0);
+  const dirOf = (a: Pt, b: Pt) => (a[1] === b[1] && a[0] !== b[0] ? DIR_H : a[0] === b[0] && a[1] !== b[1] ? DIR_V : 0);
   const list = () => {
-    const o = [];
+    const o: Edge[] = [];
     for (const l of lines) for (let i = 1; i < l.length; i++) o.push({ a: l[i - 1], b: l[i], l, d: dirOf(l[i - 1], l[i]) });
     return o;
   };
   // 4) 跨笔画对齐
-  const cluster = (axis, d) => {
+  const cluster = (axis: 0 | 1, d: number) => {
     const items = list().filter(t => t.d === d).sort((p, q) => p.a[axis] - q.a[axis]);
-    let g = [];
+    let g: Edge[] = [];
     const flush = () => {
       if (!g.length) return;
       const v = g.reduce((t, x) => t + x.a[axis], 0) / g.length;
@@ -155,8 +161,8 @@ function rectify(segs, size) {
   cluster(1, DIR_H); cluster(0, DIR_V);
   // 5) 拐角闭合、丁字吸附
   const near = size * 0.12;
-  const isEnd = (p, l) => p === l[0] || p === l[l.length - 1];
-  const extendTo = (t, v) => {   // 横/竖线在拐角处不够长就拉长（只动它自己的端点）
+  const isEnd = (p: Pt, l: Pt[]) => p === l[0] || p === l[l.length - 1];
+  const extendTo = (t: Edge, v: number) => {   // 横/竖线在拐角处不够长就拉长（只动它自己的端点）
     const ax = t.d === DIR_H ? 0 : 1;
     const lo = t.a[ax] < t.b[ax] ? t.a : t.b, hi = lo === t.a ? t.b : t.a;
     if (v < lo[ax] && isEnd(lo, t.l)) lo[ax] = v;
@@ -166,7 +172,7 @@ function rectify(segs, size) {
     const all = list();
     for (const s of all) for (const e of [s.a, s.b]) {
       if (!isEnd(e, s.l)) continue;
-      let best = null, bd = near;
+      let best: Snap | null = null, bd = near;
       for (const t of all) {
         if (t.l === s.l) continue;
         if (s.d === DIR_V && t.d === DIR_H) {
@@ -188,18 +194,19 @@ function rectify(segs, size) {
       else { e[0] = best[1]; e[1] = best[2]; }
     }
   }
-  const out = [];
+  const out: Seg[] = [];
   for (const l of lines) for (let i = 1; i < l.length; i++) if (len(l[i - 1], l[i]) > 1e-4) out.push([l[i - 1][0], l[i - 1][1], l[i][0], l[i][1]]);
   return out;
 }
 
-const cache = new Map();
+const cache = new Map<string, Shape>();
 
-// role: 'wheel' 或 'body'
-function buildShape(ch, role) {
+// role: 'wheel' 或 'body'。字库里没有这个字返回 null
+export function buildShape(ch: string, role: ShapeRole): Shape | null {
   const key = ch + role;
-  if (cache.has(key)) return cache.get(key);
-  const raw = glyphs.strokesOf(ch);
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const raw = glyphs.strokesOf(ch) as Pt[][] | null;   // 笔画：[[x, y], ...]，0–1024、y 向下
   if (!raw) return null;
   const wheel = role === 'wheel';
   let th = wheel ? C.WHEEL_HALF_THICK : C.BODY_HALF_THICK;
@@ -209,7 +216,7 @@ function buildShape(ch, role) {
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  let scale;
+  let scale: number;
   if (wheel) {
     // 轮子：最远的笔画点到中心 = 轮半径，所有字一样大
     let m = 0;
@@ -219,10 +226,10 @@ function buildShape(ch, role) {
     // 车身：长边 = 车身尺寸
     scale = C.BODY_SIZE / (Math.max(x1 - x0, y1 - y0) || 1);
   }
-  const strokes = raw.map(s => s.map(([x, y]) => [(x - cx) * scale, -(y - cy) * scale]));
+  const strokes = raw.map(s => s.map(([x, y]): Pt => [(x - cx) * scale, -(y - cy) * scale]));
 
   // 拆成线段；太复杂的字逐步放宽简化，控制碰撞体数量
-  let segs = [], eps = 0.03;
+  let segs: Seg[] = [], eps = 0.03;
   for (let tries = 0; tries < 6; tries++) {
     segs = [];
     for (const s of strokes) {
@@ -248,7 +255,8 @@ function buildShape(ch, role) {
 
 // ---------------------------------------------------------------- 共用：线段 → 物理形状
 // segs 局部坐标（米，y 向上），th 半宽。extra：char、strokes、axleY（车身轮轴高度，null = 车身底边）、points、closed
-function finish(segs, th, role, extra) {
+interface FinishExtra { char?: string; id?: string; strokes: Pt[][]; points?: Pt[]; closed?: boolean; axleY: number | null }
+function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): Shape {
   const wheel = role === 'wheel';
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, reach = 0;
   for (const s of segs) {
@@ -262,7 +270,7 @@ function finish(segs, th, role, extra) {
   const gx0 = bx0 - cs, gy0 = by0 - cs;
   const kind = classify(segs, th, cs, gx0, gy0, nx, ny);
 
-  const cellsX = [], cellsY = [], cellsK = [];
+  const cellsX: number[] = [], cellsY: number[] = [], cellsK: number[] = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const k = kind[j * nx + i];
     if (!k) continue;
@@ -270,7 +278,7 @@ function finish(segs, th, role, extra) {
     cellsX.push(gx0 + (i + 0.5) * cs); cellsY.push(gy0 + (j + 0.5) * cs); cellsK.push(k);
   }
   // 凹槽格按高度从低到高排，雨水从底部往上填
-  const cavity = [];
+  const cavity: number[] = [];
   cellsK.forEach((k, i) => { if (k === 3) cavity.push(i); });
   cavity.sort((a, b) => cellsY[a] - cellsY[b]);
 
@@ -284,12 +292,14 @@ function finish(segs, th, role, extra) {
     if (!p || Math.abs(p[2] - g[0]) > 1e-9 || Math.abs(p[3] - g[1]) > 1e-9) ends++;
   }
   const area = len * th * 2 + ends * Math.PI * th * th;
-  const shape = Object.assign({
-    char: null, role, th, strokes: [], segs,
+  let air = 0;
+  for (let i = 0; i < cellsK.length; i++) if (cellsK[i] === 2) air++;
+  const shape: Shape = Object.assign({
+    char: null as string | null, role, th, strokes: [] as Pt[][], segs,
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
     cells: { x: Float32Array.from(cellsX), y: Float32Array.from(cellsY), kind: Uint8Array.from(cellsK), n: cellsK.length },
     cellArea: cs * cs,
-    grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：雨滴查格子、water.js 算各个倾角下的凹槽
+    grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：雨滴查格子、water.ts 算各个倾角下的凹槽
     cell: cs,
     cavity,                                   // 车身端正时的凹槽格序号（低到高）
     cavityArea: cavity.length * cs * cs,      // 车身端正时的凹槽面积（粗算；准确的容量用 water.capacity）
@@ -298,19 +308,18 @@ function finish(segs, th, role, extra) {
     mass: area * C.INK_DENSITY,               // 零件的质量（千克）
     reach,                                    // 离局部原点（轮子是轮轴）最远的距离，含笔画半宽
     centroid: { x: mx / (len || 1), y: my / (len || 1) },
-  }, extra);
-  if (shape.axleY == null) shape.axleY = wheel ? 0 : by0 + th - C.BODY_LIFT;   // 字形车身：轮轴在车身底边（往下 BODY_LIFT）
-  let air = 0;
-  for (let i = 0; i < cellsK.length; i++) if (cellsK[i] === 2) air++;
-  shape.airArea = air * cs * cs;              // 密封气舱的面积
+  }, extra, {
+    axleY: extra.axleY == null ? (wheel ? 0 : by0 + th - C.BODY_LIFT) : extra.axleY,   // 字形车身：轮轴在车身底边（往下 BODY_LIFT）
+    airArea: air * cs * cs,                   // 密封气舱的面积
+  });
   return shape;
 }
 
 // ---------------------------------------------------------------- 手绘零件：一笔画
 // points：[[x, y], ...] 局部坐标（米，y 向上）。轮子以轮轴为原点；车身以前后轴连线的中点为原点，轴在 (±AXLE_X, 0)。
 // 重采样、去手抖、简化成线段；终点离起点不到 CLOSE_GAP 就接上（闭合，里面是密封气舱）。笔画太短返回 null
-function resample(pts, step) {
-  const out = [pts[0].slice()];
+function resample(pts: Pt[], step: number): Pt[] {
+  const out: Pt[] = [pts[0].slice() as Pt];
   let carry = 0;
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -320,12 +329,12 @@ function resample(pts, step) {
     carry = l - (t - step);
   }
   const last = pts[pts.length - 1], o = out[out.length - 1];
-  if (Math.hypot(last[0] - o[0], last[1] - o[1]) > step * 0.3) out.push(last.slice());
+  if (Math.hypot(last[0] - o[0], last[1] - o[1]) > step * 0.3) out.push(last.slice() as Pt);
   return out;
 }
-function smoothPts(p, closed, passes) {
+function smoothPts(p: Pt[], closed: boolean, passes: number): Pt[] {
   for (let k = 0; k < passes; k++) {
-    const q = p.map(v => v.slice()), n = p.length;
+    const q = p.map(v => v.slice() as Pt), n = p.length;
     for (let i = 0; i < n; i++) {
       if (!closed && (i === 0 || i === n - 1)) continue;
       const a = p[(i - 1 + n) % n], b = p[(i + 1) % n];
@@ -335,19 +344,20 @@ function smoothPts(p, closed, passes) {
   }
   return p;
 }
-function strokeKey(points, role) {
+function strokeKey(points: Pt[], role: ShapeRole): string {
   let h = 2166136261 ^ points.length;
   for (const p of points) { h = Math.imul(h ^ Math.round(p[0] * 1000), 16777619); h = Math.imul(h ^ Math.round(p[1] * 1000), 16777619); }
   return 'd' + (h >>> 0).toString(36) + role;
 }
-function fromStroke(points, role) {
+export function fromStroke(points: Pt[] | null | undefined, role: ShapeRole): Shape | null {
   if (!points || points.length < 2) return null;
   const wheel = role === 'wheel';
   const key = strokeKey(points, role);
-  if (cache.has(key)) return cache.get(key);
+  const hit = cache.get(key);
+  if (hit) return hit;
   // 限制在画板里
   const B = wheel ? { x0: -C.WHEEL_PAD, x1: C.WHEEL_PAD, y0: -C.WHEEL_PAD, y1: C.WHEEL_PAD } : C.BODY_PAD;
-  let p = points.map(([x, y]) => [Math.max(B.x0, Math.min(B.x1, x)), Math.max(B.y0, Math.min(B.y1, y))]);
+  let p = points.map(([x, y]): Pt => [Math.max(B.x0, Math.min(B.x1, x)), Math.max(B.y0, Math.min(B.y1, y))]);
   p = resample(p, 0.04);
   // 墨水有上限：超出的部分不要
   const maxLen = wheel ? C.INK_WHEEL : C.INK_BODY;
@@ -361,12 +371,12 @@ function fromStroke(points, role) {
   const closed = gap < C.CLOSE_GAP && L > C.CLOSE_GAP * 5 && Math.abs(enclosed / 2) > 0.08;
   if (closed) p.pop();
   p = smoothPts(p, closed, 3);
-  if (closed) p.push(p[0].slice());
+  if (closed) p.push(p[0].slice() as Pt);
   // 简化成线段（段数有上限）
-  let segs = [], eps = 0.018;
+  let segs: Seg[] = [], eps = 0.018;
   for (let tries = 0; tries < 8; tries++) {
     // 闭合的折线首尾是同一点，道格拉斯-普克的基线退化：从离起点最远的点切成两半分别简化
-    let r;
+    let r: Pt[];
     if (closed) {
       let far = 1, fd = 0;
       for (let i = 1; i < p.length - 1; i++) { const d = Math.hypot(p[i][0] - p[0][0], p[i][1] - p[0][1]); if (d > fd) { fd = d; far = i; } }
@@ -383,14 +393,11 @@ function fromStroke(points, role) {
   return shape;
 }
 
-// 零件说明 → 形状：一笔画 { pts: [[x, y], ...] }、预设名（'circle'、'box'，见 presets.js）或字（旧的玩法和工具用）
-function partShape(spec, role) {
+// 零件说明 → 形状：一笔画 { pts: [[x, y], ...] }、预设名（'circle'、'box'，见 presets.ts）或字（旧的玩法和工具用）
+export function partShape(spec: PartSpec | null | undefined, role: ShapeRole): Shape | null {
   if (!spec) return null;
-  if (typeof spec === 'string' && /^[a-z]/.test(spec)) spec = require('./presets.js').preset(spec, role);
+  if (typeof spec === 'string' && /^[a-z]/.test(spec)) spec = preset(spec, role);
   if (!spec) return null;
   if (typeof spec === 'string') return buildShape(spec, role);
   return fromStroke(spec.pts, role);
 }
-
-// simplify、rectify 也给界面画字用（draw.js 的 glyph()：界面里的字和车的零件是同一套几何笔画）
-module.exports = { buildShape, fromStroke, partShape, simplify, rectify };
