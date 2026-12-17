@@ -105,6 +105,8 @@ export interface Rain { caught(): number; drops: { x: number; y: number }[]; spl
 export type SkillKind = 'fly' | 'dash' | 'jump' | 'float' | 'steady' | 'grow';
 export type ItemKind = 'swap' | 'ball' | 'skill';
 export type EffectKind = 'ball' | SkillKind;
+/** 装置：路上捡、开局带，按种类计数，点一下装上（物理做法见 physics.ts）。和技能字共用 SkillKind */
+export type GadgetKind = SkillKind;
 
 export interface SkillDef { name: string; time: number; chars: string; desc: string }
 export interface ItemDef { name: string; icon: string; desc: string }
@@ -112,7 +114,7 @@ export interface ItemDef { name: string; icon: string; desc: string }
 // ---------------------------------------------------------------- 关卡和地形
 
 /** 任何一段都可以下雨，中间可以放一个道具箱 */
-interface SegBase { rain?: boolean; pickup?: ItemKind }
+interface SegBase { rain?: boolean; pickup?: ItemKind | GadgetKind }   // pickup 写装置种类（如 'jump'）就是装置箱
 export interface FlatSeg extends SegBase { t: 'flat'; len: number }
 export interface SlopeSeg extends SegBase { t: 'slope'; len: number; rise: number }
 export interface HillsSeg extends SegBase { t: 'hills'; len: number; amp: number; n: number }
@@ -128,6 +130,7 @@ export interface Level {
   teach?: 'basics' | 'items'; // 新手引导
   start: Setup;               // 默认的三个字（玩家开局前可以改）
   items?: Partial<Record<ItemKind, number>>;   // 开局带的道具
+  gadgets?: Partial<Record<GadgetKind, number>>; // 开局带的装置
   targetTime: number;         // 两星时间
   targetRain: number;         // 三星需要接到的雨滴数
   timeLimit: number;          // 超时失败
@@ -150,7 +153,7 @@ export interface Feature { x0: number; x1: number; type: FeatureType; label: str
 export interface Pool { x0: number; x1: number; level: number; bottom: number; poly: Pt[]; shell: Pt[]; grate: [number, number, number, number][] }
 export interface Zone { x0: number; x1: number }
 /** 道具箱：在这段地形的中间，悬在地面（或水面）上方 */
-export interface Pickup { x: number; y: number; item: ItemKind; taken: boolean }
+export interface Pickup { x: number; y: number; item: ItemKind; gadget?: GadgetKind; taken: boolean }   // gadget：装置箱里是哪种装置
 
 export interface Terrain {
   points: Pt[];               // 地面折线
@@ -174,9 +177,9 @@ export type SessionEvent =
   | { type: 'changed'; role: Role; ch: PartSpec }
   | { type: 'swap-end' }
   | { type: 'effect'; kind: 'ball' }
-  | { type: 'effect'; kind: SkillKind; role: Role; ch: PartSpec }
+  | { type: 'effect'; kind: SkillKind; role?: Role; ch?: PartSpec }   // 装置没有 role、ch
   | { type: 'effect-end'; kind: EffectKind }
-  | { type: 'pickup'; item: ItemKind }
+  | { type: 'pickup'; item: ItemKind; gadget?: GadgetKind }
   | { type: 'win' }
   | { type: 'lose' }
   | { type: 'prop'; prop: PropEvent };   // 关卡机关的事：gateOpen、bridgeBroke、tankFull ……
@@ -201,6 +204,7 @@ export interface Session {
   setup: Setup;               // 开局的三个字
   parts: Setup;               // 现在的三个字
   items: Record<ItemKind, number>;
+  gadgets: Record<GadgetKind, number>;   // 手上的装置，按种类计数
   time: number;               // 游戏时间（慢放时走得慢）
   realTime: number;
   swap: SwapState | null;
@@ -223,6 +227,8 @@ export interface Session {
   swapLeft(): number | null;
   useBall(): boolean;
   useSkill(role: Role): boolean;
+  canUseGadget(kind: GadgetKind): boolean;
+  useGadget(kind: GadgetKind): boolean;
   update(dt: number, view?: View): void;
   giveUp(): void;
   progress(): number;

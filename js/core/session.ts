@@ -35,6 +35,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     setup: Object.assign({}, start),
     parts: Object.assign({}, start),
     items: { swap: items0.swap || 0, ball: items0.ball || 0, skill: items0.skill || 0 },
+    gadgets: Object.assign({ fly: 0, dash: 0, jump: 0, float: 0, steady: 0, grow: 0 }, def.gadgets || {}),
     time: 0,                // 游戏时间（慢放时走得慢）
     realTime: 0,
     swap: null,             // 正在用“换字”：{ role, applied: null 或 { at } }
@@ -114,6 +115,15 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     return true;
   };
 
+  // ---- 装置：按种类计数，路上捡或开局带；点一下就装上，用掉一个 ----
+  s.canUseGadget = kind => s.state === 'play' && s.gadgets[kind] > 0 && !s.busy();
+  s.useGadget = function (kind) {
+    if (!s.canUseGadget(kind) || !phys.useEffect(kind)) return false;
+    s.gadgets[kind]--; s.itemsUsed++;
+    s.events.push({ type: 'effect', kind });
+    return true;
+  };
+
   // dt：真实经过的秒数；view：镜头范围，用来只在附近下雨
   s.update = function (dt, view) {
     if (s.state !== 'play') return;
@@ -138,8 +148,9 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     for (const p of terrain.pickups) {
       if (!p.taken && Math.abs(x - p.x) < 1.5) {
         p.taken = true;
-        s.items[p.item]++;
-        s.events.push({ type: 'pickup', item: p.item });
+        if (p.gadget) s.gadgets[p.gadget]++;
+        else s.items[p.item]++;
+        s.events.push({ type: 'pickup', item: p.item, gadget: p.gadget });
       }
     }
     if (x >= terrain.finishX) finish(true);

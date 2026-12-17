@@ -1,5 +1,6 @@
 // 地形：把关卡里的一段段地形拼成折线，并记录水池、雨区、道具箱和每段的类型（用于预告）
-import type { Feature, FeatureType, Level, Pickup, Pool, Pt, Terrain, Zone } from './types';
+import type { Feature, FeatureType, GadgetKind, ItemKind, Level, Pickup, Pool, Pt, Terrain, Zone } from './types';
+import { SKILLS } from './skills';
 import C = require('./config');
 
 const LABEL: Record<Exclude<FeatureType, 'finish'>, string> = { flat: '平路', up: '上坡', down: '下坡', hills: '山丘', steps: '台阶', pit: '坑', water: '水' };
@@ -74,7 +75,10 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
     features.push({ x0: fx0, x1: x, type, label: LABEL[type] });
     if (s.rain) rains.push({ x0: fx0, x1: x });
     // 道具箱放在这段地形的中间，悬在地面（或水面）上方（y 在下面地面算好以后再填）
-    if (s.pickup) pickups.push({ x: (fx0 + x) / 2, item: s.pickup, taken: false, y: 0 });
+    if (s.pickup) {
+      const gadget = s.pickup in SKILLS ? (s.pickup as GadgetKind) : undefined;
+      pickups.push({ x: (fx0 + x) / 2, item: gadget ? 'skill' : (s.pickup as ItemKind), gadget, taken: false, y: 0 });
+    }
   }
   const finishX = x + 4;
   add(x + 40, y);
