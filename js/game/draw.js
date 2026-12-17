@@ -3,29 +3,45 @@ const material = require('./material.js');
 const { simplify, rectify } = require('../core/shape.js');
 const C = require('../core/config.js');
 const SYS_FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
-// 字体分两种用途：body 正文、title 标题和按钮（书法字体）。
-// 素材加载完后 assets.js 调 setFonts({ body: 字体名, title: 字体名 })；没加载到就用系统字体
-const FACES = { body: SYS_FONT, title: SYS_FONT };
+// 字体分三种用途（见 docs/art-direction.md，tools/assets/fonts.js 生成子集）：
+//   title 标题、按钮、logo（得意黑）；body 正文、说明（思源黑体 500）；mono 数字、尺寸标注、HUD（Barlow Semi Condensed）
+// 素材加载完后 assets.js 调 setFonts({ title: 字体名, ... })；没加载到就用系统字体
+const FACES = { title: SYS_FONT, body: SYS_FONT, mono: SYS_FONT };
 function setFonts(f) { for (const k in f) if (f[k]) FACES[k] = '"' + f[k] + '",' + SYS_FONT; }
-function hasFont(face) { return FACES[face] !== SYS_FONT; }
+function hasFont(face) { return FACES[face || 'body'] !== SYS_FONT; }
 
+// 试车场配色（docs/art-direction.md）
 const COLOR = {
-  paper: '#f4eddc',
-  paperDark: '#e6dcc4',
-  ink: '#1f1d1a',
-  inkSoft: '#5b554b',
-  red: '#a8322a',
-  water: 'rgba(64,120,170,0.45)',
-  waterLine: 'rgba(40,90,140,0.9)',
-  rain: 'rgba(60,90,140,0.55)',
-  ground: '#cfc2a4',
-  groundLine: '#2a2722',
-  panel: '#fbf7ee',
-  gold: '#d19a2a',
+  accent: '#F2C230',                 // 安全黄：主按钮、选中、进度
+  accentDim: 'rgba(242,194,48,0.55)',
+  onAccent: '#14161A',               // 黄底上的字
+  glass: 'rgba(18,24,36,0.72)',      // 烟熏玻璃面板
+  glassHi: 'rgba(30,38,54,0.78)',    // 按下、选中的面板
+  line: 'rgba(255,255,255,0.16)',    // 发丝描边
+  lineHi: 'rgba(255,255,255,0.32)',
+  text: '#F2F4F7',                   // 正文白
+  sub: '#9AA4B2',                    // 次要灰
+  faint: '#5E6877',                  // 不可用、占位
+  danger: '#E5484D',                 // 失败、危险
+  ok: '#4CC38A',                     // 通过（少用）
+  water: '#5FC4D8',                  // 水、接雨
+  night: '#0F141D',                  // 最底的底色
+  deep: '#161D29',                   // 菜单底色（背景图没加载时）
+  stripe: '#111111',                 // 警示条的黑
+  part: '#E9E9E4',                   // 车的零件：哑光白
+  partEdge: '#4A4E56',               //   暗边
+  // 旧名字：world-view.js、pad.js 的笔迹还在用（#13 #14 改完后可以删）
+  ink: '#E9E9E4', inkSoft: '#9AA4B2', red: '#F2C230', paper: '#161D29', paperDark: '#0F141D',
+  panel: '#1B2331', gold: '#F2C230', ground: '#5B6068', groundLine: '#C9CED6',
+  rain: 'rgba(150,200,230,0.6)',
 };
 
-// face: 'body'（默认）或 'title'
-function font(size, bold, face) { return (bold ? 'bold ' : '') + size + 'px ' + (FACES[face || 'body'] || SYS_FONT); }
+// face: 'body'（默认）| 'title' | 'mono'。title、mono 是单一字重的字体，加粗会糊，有字体时忽略 bold
+function font(size, bold, face) {
+  face = face || 'body';
+  if (bold && face !== 'body' && hasFont(face)) bold = false;
+  return (bold ? 'bold ' : '') + size + 'px ' + (FACES[face] || SYS_FONT);
+}
 
 function roundRect(ctx, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
@@ -40,7 +56,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function text(ctx, s, x, y, size, color, align, bold, face) {
   ctx.font = font(size, bold, face);
-  ctx.fillStyle = color || COLOR.ink;
+  ctx.fillStyle = color || COLOR.text;
   ctx.textAlign = align || 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(s, x, y);

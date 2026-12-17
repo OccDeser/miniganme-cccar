@@ -3,6 +3,7 @@ module.exports = {
   "images": {},
   "fonts": {
     "title": "assets/fonts/title.ttf",
-    "body": "assets/fonts/body.ttf"
+    "body": "assets/fonts/body.ttf",
+    "mono": "assets/fonts/mono.ttf"
   }
 };

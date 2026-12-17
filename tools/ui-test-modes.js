@@ -41,8 +41,8 @@ function modesFlow(H, out) {
   T.tap(T.L().start, '闯关'); T.expect(T.toScene('levels'), '进入选关');
   T.expect(T.S().page === 0 && !!T.L().lv0, '新存档在第一章');
   const ch1 = LEVELS.findIndex(lv => lv.chapter === 1);
-  T.tap(T.L().next, '下一章'); T.step(20);
-  T.expect(T.S().page === 1 && !!T.L()['lv' + ch1], '点箭头翻到第二章');
+  T.tap(T.L().chapters[1], '第二章标签'); T.step(20);
+  T.expect(T.S().page === 1 && !!T.L()['lv' + ch1], '点标签翻到第二章');
   T.tap(T.L()['lv' + ch1], '锁着的关'); T.step(2);
   T.expect(T.scene() === 'levels' && toast(/先通过/), '锁着的关点了只提示');
   T.shot('m02-levels-locked');
@@ -50,8 +50,8 @@ function modesFlow(H, out) {
   T.expect(T.S().page === 2 && T.scene() === 'levels', '向左滑翻到下一章（不算点击）');
   T.touch('start', 100, 400); T.touch('move', 180, 402); T.touch('end', 260, 404); T.step(20);
   T.expect(T.S().page === 1, '向右滑翻回上一章');
-  T.tap(T.L().dots[LEVELS.CHAPTERS.length - 1], '最后一个圆点'); T.step(20);
-  T.expect(T.S().page === LEVELS.CHAPTERS.length - 1, '点圆点翻到最后一章');
+  T.tap(T.L().chapters[LEVELS.CHAPTERS.length - 1], '最后一章标签'); T.step(20);
+  T.expect(T.S().page === LEVELS.CHAPTERS.length - 1, '点标签翻到最后一章（锁着的章也能看）');
   // 拿几颗星，通过解锁无尽的那一关
   const unlockAt = LEVELS.indexOf(G.state.unlockLevel());
   for (let i = 0; i <= unlockAt; i++) G.state.recordStars(i, 3 - (i % 3));
@@ -64,7 +64,7 @@ function modesFlow(H, out) {
   T.expect(T.S().page === LEVELS[nx].chapter && !!T.L()['lv' + nx], '进来翻到下一关所在的章');
   T.expect(G.state.unlocked(nx), '下一关解锁了');
   T.step(20); T.shot('m04-levels-progress');
-  T.tap(T.L().prev, '上一章'); T.step(20); T.shot('m05-levels-prev');
+  T.tap(T.L().chapters[Math.max(0, T.S().page - 1)], '上一章标签'); T.step(20); T.shot('m05-levels-prev');
   T.tap(T.L().back, '返回'); T.expect(T.toScene('title'), '回到主菜单');
 
   // ---- 无尽之路 ----
@@ -85,7 +85,7 @@ function modesFlow(H, out) {
   T.expect(T.S().newBest && G.state.best('endless') === sess.result.distance, '第一趟就是新纪录，存了最远距离');
   T.shot('m08-endless-result');
   const n0 = T.calls.share.length;
-  T.tap(T.L().share, '炫耀一下');
+  T.tap(T.L().share, '分享');
   T.expect(T.calls.share.length === n0 + 1 && lastShare().title.indexOf(sess.result.distance + ' 米') >= 0 && lastShare().title.indexOf('口') >= 0,
     '拉起转发，标题带距离和开局的字：' + lastShare().title);
   checkImage(lastShare());
@@ -94,7 +94,7 @@ function modesFlow(H, out) {
   T.expect(s().def === sess.def, '还是同一条路');
   T.step(60);
   T.tap(T.L().pause, '暂停');
-  T.tap(T.S().menu.L.edit, '结束这一趟（暂停菜单里“改字”换成了“结束”）');
+  T.tap(T.S().menu.L.edit, '结束这一趟（暂停菜单里“改车”换成了“结束”）');
   T.expect(T.toScene('result', 120), '主动结束进入结算');
   T.step(30);
   T.expect(!T.S().newBest && G.state.best('endless') === sess.result.distance, '没破纪录，最好成绩不变');
@@ -115,12 +115,12 @@ function modesFlow(H, out) {
   const rec = T.store.ccc_progress_v1.best.daily;
   T.expect(rec && rec.day === today() && rec.distance === ds.result.distance, '存了今天的成绩 ' + ds.result.distance + ' 米');
   T.shot('m13-daily-result');
-  T.tap(T.L().share, '炫耀一下');
+  T.tap(T.L().share, '分享');
   const m = String(today());
   T.expect(lastShare().title.indexOf(+m.slice(4, 6) + '月' + +m.slice(6) + '日') >= 0 && lastShare().title.indexOf(ds.result.distance + ' 米') >= 0,
     '每日挑战的分享标题带日期和距离：' + lastShare().title);
   checkImage(lastShare());
-  T.tap(T.L().edit, '改字'); T.expect(T.toScene('setup'), '回到备车改字');
+  T.tap(T.L().edit, '改车'); T.expect(T.toScene('setup'), '回到备车改车');
   T.expect(T.S().mode === 'daily', '还是每日挑战');
   T.tap(T.L().back, '主页'); T.expect(T.toScene('title'), '备车返回主菜单');
   return T;
@@ -147,12 +147,12 @@ function manyLevelsFlow(H, out) {
   G.go('levels'); T.toScene('levels');
   T.expect(LEVELS.length >= 24 && T.S().page === LEVELS[8].chapter, LEVELS.length + ' 关，进来翻到下一关 ' + LEVELS[8].id + ' 所在的章');
   const cells = LEVELS.map((lv, i) => T.L()['lv' + i]).filter(Boolean);
-  const bottom = T.L().prev.y;
-  T.expect(cells.length === per[T.S().page] && cells.every(b => b.y + b.h < bottom && b.x >= 0 && b.x + b.w <= T.W), '本章 ' + cells.length + ' 关都在屏幕里，不压翻页按钮');
+  const bottom = G.bottom();
+  T.expect(cells.length === per[T.S().page] && cells.every(b => b.y + b.h <= bottom && b.x >= 0 && b.x + b.w <= T.W), '本章 ' + cells.length + ' 关都在屏幕里，不出安全区');
   T.shot('m14-levels-many');
-  T.tap(T.L().dots[per.length - 1], '最后一章'); T.step(20);
+  T.tap(T.L().chapters[per.length - 1], '最后一章'); T.step(20);
   const last = LEVELS.map((lv, i) => T.L()['lv' + i]).filter(Boolean);
-  T.expect(last.length === per[per.length - 1] && last.every(b => b.y + b.h < T.L().prev.y), '最后一章 ' + last.length + ' 关也放得下');
+  T.expect(last.length === per[per.length - 1] && last.every(b => b.y + b.h <= G.bottom()), '最后一章 ' + last.length + ' 关也放得下');
   T.shot('m15-levels-many-last');
   T.step(1);
   G.go('title'); T.toScene('title'); T.step(40);

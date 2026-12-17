@@ -1,34 +1,53 @@
-// 字体：标题和按钮用马善政毛笔楷书（Ma Shan Zheng），正文用霞鹜文楷（LXGW WenKai Medium），都是 SIL OFL 1.1。
+// 字体（全部 SIL OFL 1.1，免费、开源、可商用）：
+//   title  标题、按钮、logo：得意黑 Smiley Sans Oblique（atelier-anchor/smiley-sans 的 release 压缩包里的 ttf）
+//   body   正文、说明：思源黑体 Noto Sans SC（google/fonts 的可变字体，固定字重 500）
+//   mono   数字、尺寸标注、HUD：Barlow Semi Condensed SemiBold（只要 ASCII 和几个符号）
 // 流程：下载原始字体到 .cache/fonts/（不提交）→ 扫 js/ 里所有字符串里的字 + 常用标点数字字母 → 子集化 →
-//       改掉字体内部的名字（OFL 的保留字体名不能用在修改版上）→ 写到 assets/fonts/，附许可证。
+//       改掉字体内部的名字（OFL 的保留字体名不能用在修改版上：得意黑保留了 Smiley、得意黑）→ 写到 assets/fonts/，附许可证。
 // 游戏里加了新文字要重新跑：node tools/make-assets.js fonts（不在子集里的字会退回系统字体）。
-// 玩家写的任意字（候选字、部位卡、字帖）不要用字体画，用 glyph()。
+// 玩家写的任意字（候选字、部位卡、字库）不要用字体画，用 glyph()。
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const zlib = require('zlib');
 
+const GF = 'https://github.com/google/fonts/raw/main/ofl/';
 const SOURCES = {
   title: {
-    file: 'MaShanZheng-Regular.ttf',
-    url: 'https://github.com/google/fonts/raw/main/ofl/mashanzheng/MaShanZheng-Regular.ttf',
-    license: 'https://github.com/google/fonts/raw/main/ofl/mashanzheng/OFL.txt',
-    licenseFile: 'OFL-MaShanZheng.txt',
-    family: 'CCC Brush',
+    file: 'SmileySans-Oblique.ttf',
+    zip: { url: 'https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip', file: 'smiley-sans-v2.0.1.zip', entry: 'SmileySans-Oblique.ttf' },
+    license: 'https://raw.githubusercontent.com/atelier-anchor/smiley-sans/v2.0.1/LICENSE',
+    licenseFile: 'OFL-SmileySans.txt',
+    family: 'CCC Display',
+    from: '得意黑 Smiley Sans Oblique v2.0.1',
   },
   body: {
-    file: 'LXGWWenKai-Medium.ttf',
-    url: 'https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKai-Medium.ttf',
-    license: 'https://raw.githubusercontent.com/lxgw/LxgwWenKai/v1.530/OFL.txt',
-    licenseFile: 'OFL-LXGWWenKai.txt',
+    file: 'NotoSansSC-VF.ttf',
+    url: GF + 'notosanssc/NotoSansSC%5Bwght%5D.ttf',
+    license: GF + 'notosanssc/OFL.txt',
+    licenseFile: 'OFL-NotoSansSC.txt',
     family: 'CCC Text',
+    from: '思源黑体 Noto Sans SC（可变字体固定在字重 500）',
+    axes: { wght: 500 },
+  },
+  mono: {
+    file: 'BarlowSemiCondensed-SemiBold.ttf',
+    url: GF + 'barlowsemicondensed/BarlowSemiCondensed-SemiBold.ttf',
+    license: GF + 'barlowsemicondensed/OFL.txt',
+    licenseFile: 'OFL-Barlow.txt',
+    family: 'CCC Mono',
+    from: 'Barlow Semi Condensed SemiBold',
+    ascii: true,   // 只要 ASCII 和 MONO_EXTRA
   },
 };
 
 // 别的界面可能会用到、但现在代码里还没有的常用字（省得每加一句话都要重新生成）
 const EXTRA = '暂停继续设置音效声音乐振动震关闭打开分享好友排行榜新手引导教程跳过下一步上知道确定取消提示恭喜获得成就收藏已未今日每挑战' +
-  '无尽模式最高纪录得分距离用时米秒星章节第一二三四五六七八九十百千万零主页菜单重新开始来次游戏名称版本作者鸣谢字体许可';
+  '无尽模式最高纪录得分距离用时米秒星章节第一二三四五六七八九十百千万零主页菜单重新开始来次游戏名称版本作者鸣谢字体许可' +
+  '测试报告通过项目试车场基础涉水障碍全天候夜间雨天黎明上午黄昏造车车身前轮后轮出发清除库存参数尺寸宽高深长重心浮力吃水接雨划水平地抓稳颠簸';
 const ASCII = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join('');
-const PUNCT = '，。、：；！？“”‘’「」『』《》〈〉（）【】…—–·～×÷±°％‰№★☆○●◎◇◆□■△▲→←↑↓';
+const PUNCT = '，。、：；！？“”‘’「」『』《》〈〉（）【】…—–·～×÷±°％‰№★☆○●◎◇◆□■△▲→←↑↓≤≥';
+const MONO_EXTRA = '·×÷±°%≤≥→←↑↓–—…';
 
 // 取出 JS 源码里所有字符串字面量（跳过注释）
 function stringsOf(src) {
@@ -94,6 +113,63 @@ async function cached(dir, name, url) {
     await download(url, f);
   }
   return f;
+}
+
+// 从 zip 里取出一个文件（只认 stored / deflate 两种压缩，够用了）。读中央目录，不依赖本地文件头里的大小
+function unzipEntry(buf, entry) {
+  let e = buf.length - 22;
+  while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('不是 zip 文件');
+  const n = buf.readUInt16LE(e + 10);
+  let p = buf.readUInt32LE(e + 16);
+  for (let i = 0; i < n; i++) {
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20);
+    const nl = buf.readUInt16LE(p + 28), xl = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32);
+    const local = buf.readUInt32LE(p + 42), name = buf.toString('utf8', p + 46, p + 46 + nl);
+    if (name === entry || name.endsWith('/' + entry)) {
+      const d = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+      const raw = buf.slice(d, d + csize);
+      if (method === 0) return raw;
+      if (method === 8) return zlib.inflateRawSync(raw);
+      throw new Error('不支持的压缩方式 ' + method);
+    }
+    p += 46 + nl + xl + cl;
+  }
+  throw new Error('zip 里没有 ' + entry);
+}
+
+// 原始字体：直接下载，或者下载压缩包再解出来
+async function source(dir, S) {
+  const f = path.join(dir, S.file);
+  if (S.zip && (!fs.existsSync(f) || fs.statSync(f).size < 1000)) {
+    const z = await cached(dir, S.zip.file, S.zip.url);
+    fs.writeFileSync(f, unzipEntry(fs.readFileSync(z), S.zip.entry));
+  }
+  return S.zip ? f : cached(dir, S.file, S.url);
+}
+
+// 字体 cmap 里有哪些字（找出子集里缺的字，提示一下）
+function cmapChars(buf) {
+  const t = tableDir(buf).cmap, set = new Set();
+  if (!t) return set;
+  const n = buf.readUInt16BE(t.offset + 2);
+  for (let i = 0; i < n; i++) {
+    const r = t.offset + 4 + i * 8, off = t.offset + buf.readUInt32BE(r + 4), fmt = buf.readUInt16BE(off);
+    if (fmt === 12) {
+      const g = buf.readUInt32BE(off + 12);
+      for (let k = 0; k < g; k++) {
+        const a = buf.readUInt32BE(off + 16 + k * 12), b = buf.readUInt32BE(off + 20 + k * 12);
+        for (let c = a; c <= b; c++) set.add(c);
+      }
+    } else if (fmt === 4) {
+      const segX2 = buf.readUInt16BE(off + 6), ends = off + 14, starts = ends + segX2 + 2;
+      for (let k = 0; k < segX2 / 2; k++) {
+        const a = buf.readUInt16BE(starts + k * 2), b = buf.readUInt16BE(ends + k * 2);
+        for (let c = a; c <= b && c < 0xffff; c++) set.add(c);
+      }
+    }
+  }
+  return set;
 }
 
 // ---- 改 TrueType 字体的 name 表 ----
@@ -202,25 +278,32 @@ module.exports = async function build(A) {
   const subsetFont = require('subset-font');
   const cacheDir = path.join(A.ROOT, '.cache', 'fonts');
   fs.mkdirSync(cacheDir, { recursive: true });
-  const chars = collectChars(A.ROOT);
-  console.log('  子集 ' + Array.from(chars).length + ' 个字符');
-  for (const face of ['title', 'body']) {
-    const S = SOURCES[face];
-    const src = fs.readFileSync(await cached(cacheDir, S.file, S.url));
+  const chars = collectChars(A.ROOT), mono = Array.from(new Set(ASCII + MONO_EXTRA)).join('');
+  console.log('  子集 ' + Array.from(chars).length + ' 个字符（mono ' + mono.length + ' 个）');
+  // 换掉的旧字体和许可证
+  for (const f of fs.readdirSync(A.dir)) if (/^OFL-.*\.txt$/.test(f) && !Object.values(SOURCES).some(S => S.licenseFile === f)) fs.unlinkSync(path.join(A.dir, f));
+  const readme = [];
+  for (const face of ['title', 'body', 'mono']) {
+    const S = SOURCES[face], want = S.ascii ? mono : chars;
+    const src = fs.readFileSync(await source(cacheDir, S));
     const lic = await cached(cacheDir, S.licenseFile, S.license);
-    const sub = await subsetFont(src, chars, { targetFormat: 'truetype' });
+    const have = cmapChars(src), miss = Array.from(want).filter(c => c.trim() && !have.has(c.codePointAt(0)));
+    if (miss.length) console.log('  ' + face + ' 缺 ' + miss.length + ' 个字（退回系统字体）：' + miss.join(''));
+    const opt = { targetFormat: 'truetype' };
+    if (S.axes) opt.variationAxes = S.axes;
+    const sub = await subsetFont(src, want, opt);
     const out = rename(Buffer.from(sub), S.family, readNames(src)[0] || '');
     fs.writeFileSync(path.join(A.dir, face + '.ttf'), out);
     fs.copyFileSync(lic, path.join(A.dir, S.licenseFile));
     A.font(face, face + '.ttf');
+    readme.push(face + '.ttf：' + S.from + ' 的子集，SIL Open Font License 1.1，见 ' + S.licenseFile + '。内部名改成 ' + S.family + '。');
   }
-  fs.writeFileSync(path.join(A.dir, 'README.txt'), [
-    'title.ttf：马善政毛笔楷书（Ma Shan Zheng）的子集，SIL Open Font License 1.1，见 OFL-MaShanZheng.txt。',
-    'body.ttf：霞鹜文楷 Medium（LXGW WenKai）的子集，SIL Open Font License 1.1，见 OFL-LXGWWenKai.txt。',
-    '两个都是修改版（只保留游戏里用到的字），按 OFL 改了字体内部名称（CCC Brush / CCC Text），版权声明保留在字体里。',
+  fs.writeFileSync(path.join(A.dir, 'README.txt'), readme.concat([
+    '都是修改版（只保留游戏里用到的字），按 OFL 改了字体内部名称（得意黑的保留字体名是 Smiley、得意黑），版权声明保留在字体里。',
     '由 tools/assets/fonts.js 生成：node tools/make-assets.js fonts',
     '',
-  ].join('\n'));
+  ]).join('\n'));
 };
 
 module.exports.collectChars = collectChars;
+module.exports.SOURCES = SOURCES;
