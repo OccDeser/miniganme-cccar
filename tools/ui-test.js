@@ -8,12 +8,31 @@
 //   const T = harness({ H: 812, out: 'shots' });
 //   T.toScene('title'); T.tap(T.L().start); T.shot('my');
 // 出错会抛异常，退出码非 0。
+// @napi-rs/canvas 的图片是异步解码的，所以先 await preload() 把素材清单里的图都解码好，harness 里再同步取用。
 const fs = require('fs');
 const path = require('path');
 
+const PRE = new Map();   // 包内路径 → 解码好的图
+async function preload() {
+  const { loadImage } = require('@napi-rs/canvas');
+  const root = path.join(__dirname, '..');
+  const dir = path.join(root, 'assets');
+  for (const cat of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    const lf = path.join(dir, cat, 'list.js');
+    if (!fs.existsSync(lf)) continue;
+    delete require.cache[require.resolve(lf)];
+    const L = require(lf);
+    for (const k in L.images || {}) {
+      const p = L.images[k];
+      if (PRE.has(p)) continue;
+      try { PRE.set(p, await loadImage(fs.readFileSync(path.join(root, p)))); } catch (e) { /* 坏图当作加载失败 */ }
+    }
+  }
+}
+
 function harness(opt) {
   opt = opt || {};
-  const { createCanvas, Image, GlobalFonts } = require('@napi-rs/canvas');
+  const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
   const root = path.join(__dirname, '..');
   const W = opt.W || 375, H = opt.H || 812, DPR = opt.dpr || 2;
   const out = opt.out || 'shots';
@@ -29,14 +48,14 @@ function harness(opt) {
       if (!screenMade) { screenMade = true; return { getContext: () => ctx, set width(v) {}, set height(v) {} }; }
       return createCanvas(1, 1);
     },
-    // 图片同步载入（测试是同步跑的，等不到异步回调）
+    // 图片同步载入（测试是同步跑的，等不到异步回调）：用 preload() 解码好的图画到一张画布上
     createImage: () => {
-      const img = new Image(), set = Object.getOwnPropertyDescriptor(Image.prototype, 'src').set;
+      const img = createCanvas(1, 1);
       Object.defineProperty(img, 'src', {
         set(p) {
-          let ok = true;
-          try { set.call(img, fs.readFileSync(path.join(root, p))); } catch (e) { ok = false; }
-          const cb = ok && img.width ? img.onload : img.onerror;
+          const pre = PRE.get(p);
+          if (pre) { img.width = pre.width; img.height = pre.height; img.getContext('2d').drawImage(pre, 0, 0); }
+          const cb = pre ? img.onload : img.onerror;
           img.onload = img.onerror = null;
           if (cb) cb();
         },
@@ -182,13 +201,13 @@ function defaultFlow(H, out) {
 if (require.main === module) {
   const out = process.argv[2] || 'shots';
   const hs = process.argv[3] ? [+process.argv[3]] : [812, 667];
-  try {
+  preload().then(() => {
     for (const h of hs) defaultFlow(h, out);
     console.log('全部通过，截图在 ' + path.resolve(out));
-  } catch (e) {
+  }).catch(e => {
     console.error(e.stack || e);
     process.exit(1);
-  }
+  });
 }
 
-module.exports = { harness, defaultFlow, useTestLevel, TEST_LEVEL };
+module.exports = { harness, preload, defaultFlow, useTestLevel, TEST_LEVEL };

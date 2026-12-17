@@ -14,6 +14,7 @@ const { createState } = require('./state.js');
 const { createAudio } = require('./audio.js');
 const { createAssets } = require('./assets.js');
 const { COLOR, setInkCanvas } = require('./draw.js');
+const ui = require('./ui.js');
 
 const SCENES = {
   loading: require('./scenes/loading.js'),
@@ -54,6 +55,7 @@ function createGame(P) {
     },
   };
   G.isFading = () => !!fade;
+  ui.init(G);   // 界面部件要用素材和离屏画布
   for (const k in SCENES) G.scenes[k] = SCENES[k](G);
 
   let fade = null, unlocked = false;
