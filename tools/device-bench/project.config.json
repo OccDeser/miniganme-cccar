@@ -1,0 +1,9 @@
+{
+  "description": "真机压力测试：LiquidFun 粒子水",
+  "packOptions": { "ignore": [{ "value": "src", "type": "folder" }, { "value": "build.js", "type": "file" }], "include": [] },
+  "setting": { "es6": true, "minified": true, "enhance": true },
+  "compileType": "game",
+  "libVersion": "3.0.0",
+  "appid": "wx3179b7b4f14ed6db",
+  "projectname": "ccc-device-bench"
+}

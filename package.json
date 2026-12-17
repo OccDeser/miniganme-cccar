@@ -9,6 +9,8 @@
     "assets": "node tools/make-assets.js"
   },
   "devDependencies": {
+    "@box2d/core": "^0.11.0",
+    "@box2d/particles": "^0.11.0",
     "@napi-rs/canvas": "^0.1.0",
     "esbuild": "^0.28.2",
     "subset-font": "^2.10.0",
