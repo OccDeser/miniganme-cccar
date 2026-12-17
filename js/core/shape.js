@@ -19,60 +19,73 @@ function simplify(p, eps) {
   return simplify(p.slice(0, k + 1), eps).slice(0, -1).concat(simplify(p.slice(k), eps));
 }
 
-function distToSeg(x, y, s) {
-  const dx = s[2] - s[0], dy = s[3] - s[1];
-  const l = dx * dx + dy * dy || 1e-9;
-  let t = ((x - s[0]) * dx + (y - s[1]) * dy) / l;
-  t = t < 0 ? 0 : t > 1 ? 1 : t;
-  return Math.hypot(x - s[0] - t * dx, y - s[1] - t * dy);
-}
-
 // 在网格上分类：0 空、1 实心、2 封闭、3 凹槽（能接雨的积水区）
-// segs 已在局部坐标（y 向上）；返回网格信息
+// segs 已在局部坐标（y 向上）；返回网格信息。
+// 车身构建要调 12 次（另外 11 次算各倾角的容量），iOS 没有 JIT，所以这里全用类型化数组、不建闭包；
+// 每一步的算术和逐格、逐段查的写法完全一样，结果逐位相同
 function classify(segs, th, cs, x0, y0, nx, ny) {
-  const kind = new Uint8Array(nx * ny);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const x = x0 + (i + 0.5) * cs, y = y0 + (j + 0.5) * cs;
-    for (const s of segs) if (distToSeg(x, y, s) < th) { kind[j * nx + i] = 1; break; }
+  const N = nx * ny, kind = new Uint8Array(N);
+  // 实心格：离某一段的距离小于半宽。每段只查它外接框（加半宽，再多留一格）里的格子
+  for (const s of segs) {
+    const sx = s[0], sy = s[1], dx = s[2] - sx, dy = s[3] - sy;
+    const l = dx * dx + dy * dy || 1e-9;
+    const i0 = Math.max(0, Math.floor((Math.min(sx, s[2]) - th - x0) / cs - 0.5) - 1);
+    const i1 = Math.min(nx - 1, Math.ceil((Math.max(sx, s[2]) + th - x0) / cs - 0.5) + 1);
+    const j0 = Math.max(0, Math.floor((Math.min(sy, s[3]) - th - y0) / cs - 0.5) - 1);
+    const j1 = Math.min(ny - 1, Math.ceil((Math.max(sy, s[3]) + th - y0) / cs - 0.5) + 1);
+    for (let j = j0; j <= j1; j++) {
+      const y = y0 + (j + 0.5) * cs;
+      for (let i = i0, k = j * nx + i0; i <= i1; i++, k++) {
+        if (kind[k]) continue;
+        const x = x0 + (i + 0.5) * cs;
+        let t = ((x - sx) * dx + (y - sy) * dy) / l;            // 格子中心到线段的距离
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        if (Math.hypot(x - sx - t * dx, y - sy - t * dy) < th) kind[k] = 1;
+      }
+    }
   }
   // 优先泛洪：从四条边进水，水位 = 路径上最高点（j 越大越高）。
-  // 外面够不到的空格 = 封闭；水位高于自身的空格 = 凹槽候选
-  const level = new Int16Array(nx * ny).fill(-1);
-  const buckets = Array.from({ length: ny }, () => []);
-  const push = (k, h) => { if (level[k] < 0 && kind[k] === 0) { level[k] = h; buckets[h].push(k); } };
+  // 外面够不到的空格 = 封闭；水位高于自身的空格 = 凹槽候选。
+  // 每个水位一个栈（用 next 串起来）；一格第一次被推进来时的水位就是它的最终水位，和处理顺序无关
+  const level = new Int16Array(N).fill(-1), next = new Int32Array(N), head = new Int32Array(ny).fill(-1);
+  const push = (k, h) => { if (level[k] < 0 && kind[k] === 0) { level[k] = h; next[k] = head[h]; head[h] = k; } };
   for (let j = 0; j < ny; j++) { push(j * nx, j); push(j * nx + nx - 1, j); }
   for (let i = 0; i < nx; i++) { push(i, 0); push((ny - 1) * nx + i, ny - 1); }
   for (let h = 0; h < ny; h++) {
-    const b = buckets[h];
-    while (b.length) {
-      const k = b.pop(), j = (k / nx) | 0, i = k % nx;
-      if (i > 0) push(k - 1, Math.max(h, j));
-      if (i < nx - 1) push(k + 1, Math.max(h, j));
-      if (j > 0) push(k - nx, Math.max(h, j - 1));
-      if (j < ny - 1) push(k + nx, Math.max(h, j + 1));
+    while (head[h] >= 0) {
+      const k = head[h]; head[h] = next[k];
+      const j = (k / nx) | 0, i = k - j * nx;
+      let v, w;
+      if (i > 0) { v = k - 1; if (level[v] < 0 && kind[v] === 0) { w = h > j ? h : j; level[v] = w; next[v] = head[w]; head[w] = v; } }
+      if (i < nx - 1) { v = k + 1; if (level[v] < 0 && kind[v] === 0) { w = h > j ? h : j; level[v] = w; next[v] = head[w]; head[w] = v; } }
+      if (j > 0) { v = k - nx; if (level[v] < 0 && kind[v] === 0) { w = h > j - 1 ? h : j - 1; level[v] = w; next[v] = head[w]; head[w] = v; } }
+      if (j < ny - 1) { v = k + nx; if (level[v] < 0 && kind[v] === 0) { w = h > j + 1 ? h : j + 1; level[v] = w; next[v] = head[w]; head[w] = v; } }
     }
   }
   // 能直接淋到雨的格子（上方没有笔画）
-  const sky = new Uint8Array(nx * ny);
+  const sky = new Uint8Array(N);
   for (let i = 0; i < nx; i++) for (let j = ny - 1; j >= 0; j--) { if (kind[j * nx + i]) break; sky[j * nx + i] = 1; }
-  // 积水格按连通块检查：块里至少有一格能淋到雨才算凹槽
-  const wet = k => kind[k] === 0 && level[k] > ((k / nx) | 0);
-  const seen = new Uint8Array(nx * ny);
-  for (let k = 0; k < nx * ny; k++) {
-    if (kind[k] === 0 && level[k] < 0) { kind[k] = 2; continue; }
-    if (!wet(k) || seen[k]) continue;
-    const stack = [k], comp = [];
-    seen[k] = 1;
-    let open = false;
-    while (stack.length) {
-      const u = stack.pop(); comp.push(u);
+  // 积水格（空格且水位高于自身）按连通块检查：块里至少有一格能淋到雨才算凹槽
+  const wet = new Uint8Array(N);
+  for (let k = 0; k < N; k++) {
+    if (kind[k] === 0 && level[k] < 0) kind[k] = 2;
+    else if (kind[k] === 0 && level[k] > ((k / nx) | 0)) wet[k] = 1;
+  }
+  const seen = new Uint8Array(N), stack = new Int32Array(N), comp = new Int32Array(N);
+  for (let k = 0; k < N; k++) {
+    if (!wet[k] || seen[k]) continue;
+    let sp = 0, cn = 0, open = false;
+    stack[sp++] = k; seen[k] = 1;
+    while (sp) {
+      const u = stack[--sp]; comp[cn++] = u;
       if (sky[u]) open = true;
-      const j = (u / nx) | 0, i = u % nx;
-      for (const v of [i > 0 ? u - 1 : -1, i < nx - 1 ? u + 1 : -1, j > 0 ? u - nx : -1, j < ny - 1 ? u + nx : -1]) {
-        if (v >= 0 && !seen[v] && wet(v)) { seen[v] = 1; stack.push(v); }
-      }
+      const j = (u / nx) | 0, i = u - j * nx;
+      if (i > 0 && !seen[u - 1] && wet[u - 1]) { seen[u - 1] = 1; stack[sp++] = u - 1; }
+      if (i < nx - 1 && !seen[u + 1] && wet[u + 1]) { seen[u + 1] = 1; stack[sp++] = u + 1; }
+      if (j > 0 && !seen[u - nx] && wet[u - nx]) { seen[u - nx] = 1; stack[sp++] = u - nx; }
+      if (j < ny - 1 && !seen[u + nx] && wet[u + nx]) { seen[u + nx] = 1; stack[sp++] = u + nx; }
     }
-    if (open) for (const u of comp) kind[u] = 3;
+    if (open) for (let c = 0; c < cn; c++) kind[comp[c]] = 3;
   }
   return kind;
 }
