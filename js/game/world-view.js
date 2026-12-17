@@ -35,7 +35,8 @@ function createWorldView(G) {
   const cam = { x: 0, y: 0, ready: false };
   const drips = [];   // 车身洒出的水
   const puffs = [];   // 捡道具、起跳时的小圆圈
-  const fx = [];      // 粒子：尘土、水花、水纹圈
+  const fx = [];      // 粒子：尘土、水花、水纹圈；机关事件的木屑、水珠、气泡、警示灯、读数闪光（propEvent）
+  let lastSession = null;   // update 记下的那一局（propEvent 按 id 找机关的位置）
   let k = 40, k0 = 40, rect = { x: 0, y: 0, w: 1, h: 1 }, t = 0, zoom = 1, look = 0;
   let dustAcc = [0, 0], wet = false, flash = 0, flashNext = 7;
   const cache = {};   // 渐变、图案，按键缓存
@@ -103,6 +104,14 @@ function createWorldView(G) {
       for (let i = 0; i < 2; i++) spawn({ kind: 'ring', x: bp.x, y: pool.level, vx: 0, vy: 0, t: -i * 0.15, life: 1.2, s0: 0.6, s1: 3, a0: 0.5, g: 0 });
     }
     wet = inWater || (wet && !!pool && low < pool.level + 0.3);
+    // 跟着机关走的特效（闸门顶上的警示灯）：每帧按 id 找一次机关的位置
+    let views = null;
+    for (const p of fx) {
+      if (!p.track) continue;
+      if (!views) views = (session.phys.props && session.phys.props()) || [];
+      const v = views.find(w => w.id === p.track.id && w.type === p.track.type);
+      if (v) { const b = worldBox(v); p.x = (b[0] + b[2]) / 2; p.y = b[3] + p.track.dy; }
+    }
     for (let i = fx.length - 1; i >= 0; i--) {
       const p = fx[i];
       p.t += dt;
@@ -111,6 +120,11 @@ function createWorldView(G) {
       p.vy -= p.g * dt;
       if (p.kind === 'dust') p.vx *= Math.pow(0.2, dt);
       p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.w) p.rot += p.w * dt;
+      // 落到地上（木屑、碎石）：弹一下，横着滑一点就停
+      if (p.floor != null && p.y < p.floor) { p.y = p.floor; p.vy = Math.abs(p.vy) * 0.25; p.vx *= 0.4; p.w *= 0.3; }
+      // 气泡冒到水面就破
+      if (p.kind === 'bubble' && p.top != null && p.y > p.top) { fx.splice(i, 1); continue; }
     }
   }
   // front 为假画尘土（车后面），为真画水花、水纹（水面上面）
@@ -119,6 +133,7 @@ function createWorldView(G) {
       if (p.t < 0 || (p.kind !== 'dust') !== front) continue;
       const u = p.t / p.life, s = (p.s0 + (p.s1 - p.s0) * u) * k;
       const a = p.a0 * Math.min(1, p.t / 0.1) * (1 - u);
+      if (DRAWN[p.kind]) { DRAWN[p.kind](ctx, p, u, s); continue; }
       const im = img(p.kind);
       ctx.globalAlpha = a;
       if (p.kind === 'ring') { if (im) ctx.drawImage(im, sx(p.x) - s / 2, sy(p.y) - s * 0.125, s, s * 0.25); }
@@ -128,18 +143,203 @@ function createWorldView(G) {
     ctx.globalAlpha = 1;
   }
 
+  // 程序画的特效（机关事件用）：p.t 已过的秒数，u = t / life，s 当前尺寸（像素）
+  const fadeOut = u => (u < 0.7 ? 1 : (1 - u) / 0.3);
+  const DRAWN = {
+    // 木屑、碎石：一根转着的小长条
+    chip(ctx, p, u) {
+      ctx.save();
+      ctx.translate(sx(p.x), sy(p.y)); ctx.rotate(p.rot);
+      ctx.globalAlpha = fadeOut(u);
+      const L = p.len * k, W = Math.max(1.5, p.wd * k);
+      ctx.fillStyle = p.color; ctx.fillRect(-L / 2, -W / 2, L, W);
+      if (p.hi) { ctx.fillStyle = p.hi; ctx.fillRect(-L / 2, -W / 2, L, Math.max(0.8, W * 0.35)); }
+      ctx.restore();
+    },
+    // 水珠：亮的小圆点 + 顺着速度的一小截尾巴
+    drop(ctx, p, u) {
+      const X = sx(p.x), Y = sy(p.y), sp = Math.hypot(p.vx, p.vy) || 1, L = Math.min(0.35, sp * 0.05) * k / sp, r = Math.max(1.2, 0.055 * k);
+      ctx.globalAlpha = 0.9 * fadeOut(u);
+      ctx.strokeStyle = 'rgba(226,240,248,0.45)'; ctx.lineWidth = r * 1.3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X - p.vx * L, Y + p.vy * L); ctx.stroke(); ctx.lineCap = 'butt';
+      ctx.fillStyle = 'rgba(236,246,252,0.95)'; ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    },
+    // 气泡：细圈，晃着往上
+    bubble(ctx, p, u) {
+      const X = sx(p.x + 0.06 * Math.sin(p.t * 9 + p.ph)), Y = sy(p.y), r = Math.max(1.5, p.s0 * k);
+      ctx.globalAlpha = 0.75 * fadeOut(u);
+      ctx.strokeStyle = 'rgba(230,245,250,0.9)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillRect(X - r * 0.45, Y - r * 0.5, Math.max(1, r * 0.3), Math.max(1, r * 0.3));
+      ctx.globalAlpha = 1;
+    },
+    // 警示灯：琥珀色的灯一闪一闪（每秒 3 下），灯外一团光
+    beacon(ctx, p, u) {
+      if (Math.floor(p.t * 6) % 2) return;
+      const X = sx(p.x), Y = sy(p.y), R = 0.55 * k, a = fadeOut(u);
+      const g = ctx.createRadialGradient(X, Y, 0, X, Y, R);
+      g.addColorStop(0, 'rgba(255,214,120,' + (0.8 * a).toFixed(3) + ')'); g.addColorStop(0.3, 'rgba(255,170,40,' + (0.35 * a).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,150,30,0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, R, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = a; ctx.fillStyle = '#FFD36A';
+      ctx.beginPath(); ctx.arc(X, Y, Math.max(2, 0.08 * k), 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    },
+    // 读数闪光：一圈框（世界里的矩形 p.box），闪三下
+    flash(ctx, p, u) {
+      const on = Math.sin(p.t / p.life * Math.PI * 6) > -0.2;
+      if (!on) return;
+      const b = p.box, X0 = sx(b[0]) - 3, Y0 = sy(b[3]) - 3, W = (b[2] - b[0]) * k + 6, H = (b[3] - b[1]) * k + 6;
+      ctx.save();
+      ctx.globalAlpha = fadeOut(u);
+      ctx.shadowColor = p.color; ctx.shadowBlur = 10;
+      roundRect(ctx, X0, Y0, W, H, 4);
+      ctx.strokeStyle = p.color; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha *= 0.12; ctx.fillStyle = p.color; ctx.fill();
+      ctx.restore();
+    },
+    // 一道往上冲的细线（弹射板弹起来时板两边的气流）
+    streak(ctx, p, u) {
+      const X = sx(p.x), Y = sy(p.y), L = p.len * k * (1 - u * 0.5);
+      ctx.globalAlpha = 0.6 * fadeOut(u);
+      ctx.strokeStyle = 'rgba(242,244,247,0.9)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y + L); ctx.stroke();
+      ctx.globalAlpha = 1;
+    },
+  };
+
+  // ---------- 机关事件（js/core/props.ts 的 PropEvent）→ 一段短的特效 ----------
+  // propEvent(e)：e 是 { type, id, t, ... }（session 事件 { type: 'prop', prop } 的 prop；整个包装传进来也行）。
+  // 位置从 session.phys.props() 里按 id 找（同一个 id 可能有几个视图：称重台的闸门、木板桥的每块板、浮桥的每一节）。
+  // 找不到机关或者不认识的事件返回 false。只往特效列表里加东西，不动物理
+  //   gateOpen / gateClose  闸门底下扬一阵灰，门顶的警示灯闪
+  //   bridgeBroke {joint}   断开的那个关节处崩出木屑和木粉
+  //   pontoonSink {seg}     沉下去的那一节：水面溅起水珠、两道水纹，水下冒气泡
+  //   springFire            弹射板两头喷灰，板两边几道往上冲的气流线
+  //   bridgeDown            吊桥桥尖落到岸上：扬灰、溅几颗碎石
+  //   tankFull              水箱和液位管一圈绿框闪三下，水面溅几颗水珠
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function worldBox(v) {
+    const c = Math.cos(v.angle || 0), sn = Math.sin(v.angle || 0);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const pts of v.polys || []) for (const [px, py] of pts) {
+      const X = v.x + px * c - py * sn, Y = v.y + px * sn + py * c;
+      if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+    }
+    return x0 === Infinity ? [v.x, v.y, v.x, v.y] : [x0, y0, x1, y1];
+  }
+  function dustAt(x, y, n, spread, color) {
+    for (let i = 0; i < n; i++) {
+      const dir = i % 2 ? 1 : -1;
+      spawn({ kind: 'dust', x: x + rnd(-spread, spread), y: y + 0.05, vx: dir * rnd(0.4, 2.2), vy: rnd(0.2, 0.9), t: -rnd(0, 0.08), life: rnd(0.7, 1.1), s0: 0.25, s1: rnd(0.75, 1.1), a0: 0.55, g: -0.3 });
+    }
+  }
+  function chipsAt(x, y, n, floor, wood) {
+    for (let i = 0; i < n; i++) {
+      spawn({ kind: 'chip', x: x + rnd(-0.1, 0.1), y: y + rnd(-0.05, 0.05), vx: rnd(-2.4, 2.4), vy: rnd(1.2, 3.6), t: 0, life: rnd(1.0, 1.5), s0: 0, s1: 0, a0: 1, g: 9.8,
+        rot: rnd(0, Math.PI), w: rnd(-14, 14), len: wood ? rnd(0.15, 0.36) : rnd(0.06, 0.12), wd: wood ? rnd(0.035, 0.06) : rnd(0.05, 0.08), floor,
+        color: wood ? (i % 3 ? '#a37c50' : '#5c432b') : (i % 2 ? '#7d828a' : '#5f656e'), hi: wood ? '#c9a170' : null });
+    }
+  }
+  function splashAt(x, level, n, w) {
+    for (let i = 0; i < n; i++) spawn({ kind: 'drop', x: x + rnd(-w, w), y: level + 0.05, vx: rnd(-1.6, 1.6), vy: rnd(1.6, 3.8), t: 0, life: 1.2, s0: 0, s1: 0, a0: 1, g: 10, level });
+    for (let i = 0; i < 2; i++) spawn({ kind: 'ring', x, y: level, vx: 0, vy: 0, t: -i * 0.18, life: 1.1, s0: 0.6, s1: 2.6, a0: 0.5, g: 0 });
+  }
+  function propEvent(e) {
+    if (e && e.type === 'prop' && e.prop) e = e.prop;
+    const ses = lastSession;
+    if (!e || !ses || !ses.phys || !ses.phys.props) return false;
+    const views = (ses.phys.props() || []).filter(v => v.id === e.id);
+    const of = type => views.filter(v => v.type === type);
+    const tr = ses.terrain;
+    if (e.type === 'gateOpen' || e.type === 'gateClose') {
+      const g = of('gate')[0];
+      if (!g) return false;
+      const b = worldBox(g), cx = (b[0] + b[2]) / 2, gy = g.meta && g.meta.ground != null ? g.meta.ground : b[1];
+      dustAt(cx, gy, e.type === 'gateClose' ? 12 : 7, 0.25);
+      if (e.type === 'gateClose') chipsAt(cx, gy + 0.05, 4, gy, false);
+      spawn({ kind: 'beacon', x: cx, y: b[3] + 0.18, vx: 0, vy: 0, t: 0, life: 1.4, s0: 0, s1: 0, a0: 1, g: 0, track: { id: e.id, type: 'gate', dy: 0.18 } });
+      return true;
+    }
+    if (e.type === 'bridgeBroke') {
+      const planks = of('plank').sort((a, b) => (a.meta.index || 0) - (b.meta.index || 0));
+      if (!planks.length) return false;
+      const i = Math.max(0, Math.min(planks.length, e.joint | 0));
+      // 关节 i 在板 i 的左端（最后一个关节在最后一块板的右端）
+      const pl = planks[Math.min(i, planks.length - 1)], b = worldBox(pl), right = i >= planks.length;
+      const c = Math.cos(pl.angle), half = (b[2] - b[0]) / 2 / Math.max(0.3, Math.abs(c));
+      const x = pl.x + (right ? 1 : -1) * half * c, y = pl.y + (right ? 1 : -1) * half * Math.sin(pl.angle);
+      const floor = tr && tr.groundY ? tr.groundY(x) : y - 3;
+      chipsAt(x, y, 12, floor, true);
+      dustAt(x, y, 5, 0.15);
+      return true;
+    }
+    if (e.type === 'pontoonSink') {
+      const segs = of('pontoon');
+      if (!segs.length) return false;
+      const sg = segs[Math.max(0, Math.min(segs.length - 1, e.seg | 0))], b = worldBox(sg), cx = (b[0] + b[2]) / 2;
+      const pool = tr && tr.poolAt ? tr.poolAt(cx) : null, level = pool ? pool.level : b[3];
+      splashAt(cx, level, 12, (b[2] - b[0]) / 2);
+      for (let i = 0; i < 8; i++) spawn({ kind: 'bubble', x: cx + rnd(b[0] - cx, b[2] - cx), y: level - rnd(0.3, 1.2), vx: 0, vy: rnd(0.5, 0.9), t: -rnd(0, 0.6), life: 2, s0: rnd(0.04, 0.08), s1: 0, a0: 1, g: 0, ph: rnd(0, 6), top: level - 0.05 });
+      return true;
+    }
+    if (e.type === 'springFire') {
+      const pd = of('springpad')[0];
+      if (!pd) return false;
+      const b = worldBox(pd);
+      for (const x of [b[0], b[2]]) {
+        dustAt(x, b[1], 6, 0.1);
+        for (let i = 0; i < 3; i++) spawn({ kind: 'streak', x: x + (x === b[0] ? -1 : 1) * (0.15 + i * 0.18), y: b[1] + 0.1, vx: 0, vy: rnd(4, 6), t: -i * 0.04, life: 0.35, s0: 0, s1: 0, a0: 1, g: 0, len: rnd(0.5, 0.8) });
+      }
+      return true;
+    }
+    if (e.type === 'bridgeDown') {
+      const d = of('drawbridge')[0];
+      if (!d) return false;
+      const b = worldBox(d), m = d.meta || {};
+      // 桥尖：桥面离铰链最远的那头（放下时在左边）
+      const tipX = m.tip ? m.tip[0] : m.hinge ? (Math.abs(b[0] - m.hinge[0]) > Math.abs(b[2] - m.hinge[0]) ? b[0] : b[2]) : b[0];
+      const road = m.ground != null ? m.ground : b[3];
+      dustAt(tipX, road, 14, 0.4);
+      chipsAt(tipX, road + 0.05, 6, road - 0.02, false);
+      return true;
+    }
+    if (e.type === 'tankFull') {
+      const tk = of('tank')[0];
+      if (!tk) return false;
+      const b = worldBox(tk);
+      // 框住水箱和右边的液位管（props-view：管在右壁外 0.08 米，宽 0.12 米）
+      spawn({ kind: 'flash', x: b[0], y: b[1], vx: 0, vy: 0, t: 0, life: 1.4, s0: 0, s1: 0, a0: 1, g: 0, box: [b[0], b[1], b[2] + 0.24, b[3]], color: '#5fd38a' });
+      const wl = (tk.meta && tk.meta.wall) || 0.12, cap = (tk.meta && tk.meta.cap) || 1, fill = (tk.meta && tk.meta.fill) || e.fill || 0;
+      const lv = b[1] + wl + (b[3] - b[1] - wl) * Math.min(1, fill / cap);
+      for (let i = 0; i < 6; i++) spawn({ kind: 'drop', x: rnd(b[0] + wl + 0.1, b[2] - wl - 0.1), y: lv + 0.05, vx: rnd(-0.6, 0.6), vy: rnd(1.2, 2.4), t: -rnd(0, 0.2), life: 0.8, s0: 0, s1: 0, a0: 1, g: 10, level: lv });
+      return true;
+    }
+    return false;
+  }
+
   function update(session, dt, r) {
     rect = r;
+    lastSession = session;
     t += dt;
     const car = session.phys.car;
     const body = car.ball ? car.ball.body : car.body.body, b = body.getPosition(), v = body.getLinearVelocity();
     // 镜头：按速度往前多看一点，套球时拉远一点；在水池上方时拉远到水面和池底都在画面里，镜头对准水池中间
     look += (Math.max(-0.6, Math.min(1.8, v.x * 0.28)) - look) * Math.min(1, dt * 1.5);
     k0 = r.w / 10;
-    const pool = session.terrain.poolAt(b.x), span = pool ? pool.level - pool.bottom + 2.2 : 0;
-    zoom += (Math.min(car.ball ? 0.82 : 1, pool ? r.h / (span * k0) : 1) - zoom) * Math.min(1, dt * 2);
+    // 在水池上：水面放在画面 55% 高处（车和水面上溅起来的水在上面），池底最多到 85%，下面不留一大片混凝土；
+    // 车跳出水面、沉到池底时，车留在画面 20%～80% 里。池子深到放不下（10 米以上）才拉远
+    const pool = session.terrain.poolAt(b.x), depth = pool ? pool.level - pool.bottom : 0;
+    zoom += (Math.min(car.ball ? 0.82 : 1, pool ? 0.7 * r.h / ((depth + 1.2) * k0) : 1) - zoom) * Math.min(1, dt * 2);
     k = k0 * zoom;
-    const ty = pool ? (pool.level + pool.bottom + 1) / 2 - 0.12 * r.h / k : b.y;
+    let ty = b.y;
+    if (pool) {
+      ty = Math.min(pool.level - 0.07 * r.h / k, pool.bottom + 0.23 * r.h / k);
+      ty = Math.max(b.y - 0.42 * r.h / k, Math.min(b.y + 0.18 * r.h / k, ty));
+    }
     if (!cam.ready) { cam.x = b.x; cam.y = ty; cam.ready = true; }
     cam.x += (b.x + look - cam.x) * Math.min(1, dt * 6);
     cam.y += (ty - cam.y) * Math.min(1, dt * 3);
@@ -608,167 +808,263 @@ function createWorldView(G) {
     return [sx(p.x + lx * c - ly * s), sy(p.y + lx * s + ly * c)];
   };
 
-  // 整车：技能效果（在车后面）→ 阴影、连接件、后轮、车身、前轮、轮毂盖 → 套着的球 → 技能标签（车里接到的水是粒子，和池水一起画）
-  function drawPart(ctx, session) {
+  // 整车：装置（在车后面）→ 球的后半个壳 → 阴影、连接件、后轮、车身、前轮、轮毂盖 → 装在车外面的（配重块、电机的热光）→ 球的前半个壳 → 技能标签（车里接到的水是粒子，和池水一起画）
+  // held(ctx)：画车身笔画之前调（车里接到的水画在这里，车身的笔画盖在水上）
+  function drawPart(ctx, session, held) {
     const car = session.phys.car;
     const pose = part => { const b = part.body, p = b.getPosition(); return { shape: part.shape, x: sx(p.x), y: sy(p.y), angle: b.getAngle(), s: part.scale }; };
-    drawSkill(ctx, car, session);
-    drawCar(ctx, k, { rear: pose(car.rear), body: pose(car.body), front: pose(car.front) }, null);
+    drawSkill(ctx, car, session, false);
+    if (car.ball) drawBallBack(ctx, car.ball);
+    drawCar(ctx, k, { rear: pose(car.rear), body: pose(car.body), front: pose(car.front) }, held ? { beforeBody: held } : null);
+    drawSkill(ctx, car, session, true);
     if (car.ball) drawBall(ctx, car.ball);
     drawSkillTag(ctx, car);
   }
 
-  // 透明聚碳酸酯滚球：几乎透明的壳（边上厚、泛一点青灰），细描边，左上一道高光（不跟着转），
-  // 一圈斜着看的接缝和一排通气孔跟着球转，看得出在滚。画在车上面，车透出来
-  function drawBall(ctx, ball) {
+  // 滚球（仓鼠球）：透明聚碳酸酯的壳，壳边厚、泛一点青；一圈通气槽和一道合缝跟着球转，看得出在滚。
+  // 只用球刚体的位姿和半径 R 画（球怎么建是物理的事）。后半个壳（里壁、远处的槽）画在车后面，前半个壳画在车上面
+  function drawBallBack(ctx, ball) {
     const p = ball.body.getPosition(), a = ball.body.getAngle(), r = ball.R * k;
     ctx.save();
     ctx.translate(sx(p.x), sy(p.y));
-    const key = 'ball:' + Math.round(r);
+    const key = 'ballb:' + Math.round(r);
     if (!cache[key]) {
-      const g = ctx.createRadialGradient(-r * 0.18, -r * 0.22, r * 0.15, 0, 0, r);
-      g.addColorStop(0, 'rgba(210,230,240,0.02)'); g.addColorStop(0.72, 'rgba(200,222,236,0.07)');
-      g.addColorStop(0.93, 'rgba(190,216,232,0.2)'); g.addColorStop(1, 'rgba(225,240,250,0.32)');
+      const g = ctx.createRadialGradient(r * 0.2, r * 0.25, r * 0.1, 0, 0, r);
+      g.addColorStop(0, 'rgba(196,220,234,0.05)'); g.addColorStop(0.8, 'rgba(176,206,226,0.12)'); g.addColorStop(1, 'rgba(150,186,212,0.26)');
       cache[key] = g;
     }
     ctx.fillStyle = cache[key];
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-    // 背光的右下，壳看起来厚一点
+    // 远处那半圈的通气槽（错开半格，淡）
+    ctx.rotate(-a);
     ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(2, 0.09 * k); ctx.strokeStyle = 'rgba(16,26,38,0.2)';
-    ctx.beginPath(); ctx.arc(0, 0, r - ctx.lineWidth / 2, -0.15, Math.PI * 0.72); ctx.stroke();
-    ctx.lineWidth = Math.max(1, 0.028 * k); ctx.strokeStyle = 'rgba(236,244,250,0.62)';
-    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
-    // 接缝：一圈赤道斜着看是个扁椭圆，跟着球转；通气孔排在接缝上
-    ctx.save(); ctx.rotate(-a); ctx.scale(1, 0.3);
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.985, 0, Math.PI * 2);
-    ctx.restore();
-    ctx.lineWidth = Math.max(1, 0.022 * k); ctx.strokeStyle = 'rgba(236,244,250,0.3)'; ctx.stroke();
     ctx.beginPath();
-    const ca = Math.cos(-a), sa = Math.sin(-a), hr = Math.max(1, 0.045 * k);
-    for (let i = 0; i < 10; i++) {
-      const t = (i + 0.5) / 10 * Math.PI * 2, ex = Math.cos(t) * r * 0.86, ey = Math.sin(t) * r * 0.86 * 0.3;
-      if (Math.sin(t) < 0) continue;   // 只画朝着我们的半圈
-      const X = ex * ca - ey * sa, Y = ex * sa + ey * ca;
-      ctx.moveTo(X + hr, Y); ctx.arc(X, Y, hr, 0, Math.PI * 2);
+    for (let i = 0; i < 14; i++) {
+      const t0 = (i + 0.5) / 14 * Math.PI * 2;
+      ctx.moveTo(Math.cos(t0 - 0.07) * r * 0.74, Math.sin(t0 - 0.07) * r * 0.74);
+      ctx.arc(0, 0, r * 0.74, t0 - 0.07, t0 + 0.07);
     }
-    ctx.strokeStyle = 'rgba(236,244,250,0.38)'; ctx.stroke();
-    // 高光：左上一道弧 + 一小段；右下一道很淡的反光
-    ctx.lineWidth = Math.max(2, 0.075 * k); ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.88, Math.PI * 1.1, Math.PI * 1.36); ctx.stroke();
-    ctx.lineWidth = Math.max(1.5, 0.04 * k); ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.88, Math.PI * 1.42, Math.PI * 1.47); ctx.stroke();
-    ctx.lineWidth = Math.max(1, 0.03 * k); ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.9, Math.PI * 0.12, Math.PI * 0.32); ctx.stroke();
+    ctx.strokeStyle = 'rgba(30,44,58,0.16)'; ctx.lineWidth = Math.max(2, 0.07 * k); ctx.stroke();
+    ctx.restore();
+  }
+  function drawBall(ctx, ball) {
+    const p = ball.body.getPosition(), a = ball.body.getAngle(), r = ball.R * k;
+    ctx.save();
+    ctx.translate(sx(p.x), sy(p.y));
+    ctx.lineCap = 'round';
+    // 壳边：外面一道深色细线（背景亮也看得清），里面一道厚的半透明壳
+    const rim = Math.max(3, 0.11 * k);
+    ctx.lineWidth = rim; ctx.strokeStyle = 'rgba(214,232,242,0.34)';
+    ctx.beginPath(); ctx.arc(0, 0, r - rim / 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = Math.max(1, 0.03 * k); ctx.strokeStyle = 'rgba(16,26,38,0.45)';
+    ctx.beginPath(); ctx.arc(0, 0, r + 0.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(240,248,252,0.7)';
+    ctx.beginPath(); ctx.arc(0, 0, r - rim, 0, Math.PI * 2); ctx.stroke();
+    // 背光的右下壳厚一点、暗一点
+    ctx.lineWidth = rim * 0.8; ctx.strokeStyle = 'rgba(16,26,38,0.16)';
+    ctx.beginPath(); ctx.arc(0, 0, r - rim * 0.6, -0.1, Math.PI * 0.7); ctx.stroke();
+    // 跟着球转的：合缝（过球心的一道带，两条细线）+ 一圈通气槽 + 合缝两头的扣
+    ctx.save();
+    ctx.rotate(-a);
+    const band = Math.max(3, 0.12 * k), rr = r - rim;
+    ctx.fillStyle = 'rgba(226,238,246,0.16)';
+    ctx.fillRect(-rr, -band / 2, rr * 2, band);
+    ctx.beginPath();
+    ctx.moveTo(-rr, -band / 2); ctx.lineTo(rr, -band / 2); ctx.moveTo(-rr, band / 2); ctx.lineTo(rr, band / 2);
+    ctx.strokeStyle = 'rgba(240,248,252,0.42)'; ctx.lineWidth = Math.max(1, 0.025 * k); ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 14; i++) {
+      const t0 = i / 14 * Math.PI * 2;
+      if (Math.abs(Math.sin(t0)) < 0.2) continue;   // 合缝上不开槽
+      ctx.moveTo(Math.cos(t0 - 0.08) * r * 0.8, Math.sin(t0 - 0.08) * r * 0.8);
+      ctx.arc(0, 0, r * 0.8, t0 - 0.08, t0 + 0.08);
+    }
+    ctx.strokeStyle = 'rgba(16,26,38,0.3)'; ctx.lineWidth = Math.max(2.5, 0.085 * k); ctx.stroke();
+    ctx.strokeStyle = 'rgba(236,246,252,0.55)'; ctx.lineWidth = Math.max(1, 0.03 * k); ctx.stroke();
+    for (const sgn of [-1, 1]) {
+      ctx.fillStyle = 'rgba(214,226,236,0.75)';
+      ctx.fillRect(sgn * rr - (sgn > 0 ? 0.22 * k : 0), -band * 0.75, 0.22 * k, band * 1.5);
+      ctx.fillStyle = 'rgba(16,26,38,0.35)';
+      ctx.fillRect(sgn * rr - (sgn > 0 ? 0.22 * k : 0), band * 0.45, 0.22 * k, band * 0.3);
+    }
+    ctx.restore();
+    // 高光：左上一道弧 + 一小段（不跟着转）；右下一道很淡的反光
+    ctx.lineWidth = Math.max(2, 0.08 * k); ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, Math.PI * 1.1, Math.PI * 1.36); ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 0.045 * k); ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, Math.PI * 1.42, Math.PI * 1.48); ctx.stroke();
+    ctx.lineWidth = Math.max(1, 0.03 * k); ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.88, Math.PI * 0.12, Math.PI * 0.32); ctx.stroke();
     ctx.restore();
   }
 
-  // 技能效果：试车场里的实验装置，克制，不卡通。画在车后面（车盖住装置的根部）
-  //   冲刺：车尾一个喷口往后喷（白热的芯 + 安全黄的焰，带点闪），车后几道很淡的气流线
-  //   飞行：车身底下两个升力喷口往下喷冷气（淡青白）
-  //   弹跳：车身底下弹出一根黄色螺旋弹簧，脚下一块钢底板，弹完收回
-  //   浮舟：泡在水里时车尾冒气泡，水面上拖两道白色尾迹
-  //   稳重：车身上方三道往下压的白色折线（下压力，方向跟着重力，不跟着车转）
+  // 装置：试车场里的实验件，钢灰 + 安全黄（气囊是救生橙），克制，不卡通。形状和位置照着物理里装置夹具的尺寸画
+  // （physics.ts 的 startSkill：弹簧腿的脚板是个真刚体，按它的位姿画；气囊、配重、压力舱是车身上的夹具，按同样的公式算）。
+  // 大多画在车后面（车身的笔画盖住装置的根部）；配重块螺在车身底上、电机热光在轮心，画在车前面（front 为真）
+  //   弹簧腿：车身底下一个钢缸 + 活塞杆 + 黄色螺旋弹簧，脚板（真刚体）跟着棱柱关节伸缩
+  //   气囊：车顶上一个救生橙的圆角气囊（超椭圆），两根绑带勒在车身上，顶上一个气门
+  //   配重：车身底部一块深钢块，两头刷黄黑警示条，四个螺栓
+  //   喷射：车尾上方一个压力舱（剖开看：三面钢壁，开口朝后），舱口一圈法兰，顶上一个压力表；水是粒子，水画在上面
+  //   冲刺：两个轮毂电机发热（轮心一圈暖光），车后几道很淡的气流线
   //   变大：前轮旁边一条白色尺寸线，标出轮子直径
   const HALO = 'rgba(10,14,20,0.3)';   // 白色标注线下面垫的深色描边：背景亮的时候也看得清
-  function drawSkill(ctx, car, session) {
+  const STEEL = ['#2F343B', '#4A5058', '#6C737C', '#A3AAB3'];   // 暗 → 亮
+  // 车身上棱柱关节连着的脚板刚体（弹簧腿）
+  function footOf(car) {
+    const b = car.body.b;
+    if (!b || !b.GetJointList) return null;
+    for (let je = b.GetJointList(); je; je = je.next) if (je.joint.GetType() === 2) return je.other;
+    return null;
+  }
+  // 一块黄黑斜条纹（车身局部，米）
+  function stripes(ctx, x0, y0, w, h, step) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+    ctx.fillStyle = YELLOW; ctx.fillRect(x0, y0, w, h);
+    ctx.fillStyle = '#1E2126';
+    ctx.beginPath();
+    for (let x = x0 - h; x < x0 + w + h; x += step * 2) { ctx.moveTo(x, y0); ctx.lineTo(x + step, y0); ctx.lineTo(x + step + h, y0 + h); ctx.lineTo(x + h, y0 + h); ctx.closePath(); }
+    ctx.fill();
+    ctx.restore();
+  }
+  // 一块钢板（车身局部，米）：底色 + 上沿一道亮边 + 下沿一道暗边
+  function plate(ctx, x0, y0, w, h, i) {
+    ctx.fillStyle = STEEL[i == null ? 1 : i]; ctx.fillRect(x0, y0, w, h);
+    const e = Math.min(0.025, h * 0.3);
+    ctx.fillStyle = STEEL[3]; ctx.globalAlpha *= 0.7; ctx.fillRect(x0, y0 + h - e, w, e); ctx.globalAlpha /= 0.7;
+    ctx.fillStyle = STEEL[0]; ctx.fillRect(x0, y0, w, e);
+  }
+  const FRONT = { steady: true, dash: true };
+  function drawSkill(ctx, car, session, front) {
     const e = car.effect;
-    if (!e || e.kind === 'ball') return;
+    if (!e || e.kind === 'ball' || !!FRONT[e.kind] !== front) return;
     const part = car.body, b = part.body, sh = part.shape, s = part.scale || 1, bb = sh.bbox;
-    const p = b.getPosition(), u = 1 - e.t / e.total, fade = Math.min(1, e.t / 0.3, (e.total - e.t) / 0.15 + 0.2);
-    const lw = px => px / k;   // 车身局部坐标里的线宽
+    const p = b.getPosition(), fade = Math.min(1, e.t / 0.3, (e.total - e.t) / 0.12 + 0.2);
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, fade));
     const local = () => { const a = b.getAngle(); ctx.translate(sx(p.x), sy(p.y)); ctx.rotate(-a); ctx.scale(k, -k); };
-    const nozzle = (x, y, ang, r) => {   // 一个钢喷口（车身局部，朝 ang 方向）
-      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
-      ctx.fillStyle = '#5B6169';
-      ctx.beginPath(); ctx.moveTo(-0.05, -r * 0.7); ctx.lineTo(0.16, -r); ctx.lineTo(0.16, r); ctx.lineTo(-0.05, r * 0.7); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#9AA1AA'; ctx.fillRect(0.12, -r, 0.04, r * 2);
-      ctx.restore();
-    };
-    const plume = (x, y, ang, len, r, core, edge) => {   // 一束喷流：从 (x, y) 朝 ang 方向，长 len，根部半宽 r
-      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
-      const g = ctx.createLinearGradient(0, 0, len, 0);
-      g.addColorStop(0, edge[0]); g.addColorStop(0.45, edge[1]); g.addColorStop(1, edge[2]);
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.moveTo(0, r); ctx.quadraticCurveTo(len * 0.45, r * 1.25, len, 0); ctx.quadraticCurveTo(len * 0.45, -r * 1.25, 0, -r); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = core;
-      ctx.beginPath(); ctx.moveTo(0, r * 0.5); ctx.quadraticCurveTo(len * 0.2, r * 0.55, len * 0.42, 0); ctx.quadraticCurveTo(len * 0.2, -r * 0.55, 0, -r * 0.5); ctx.closePath(); ctx.fill();
-      ctx.restore();
-    };
-    if (e.kind === 'dash') {
+    if (e.kind === 'jump') {
       ctx.save(); local();
-      const x0 = bb.x0 * s + 0.05, y0 = sh.axleY * s + 0.32, len = 1.05 + 0.16 * Math.sin(t * 47) + 0.1 * Math.sin(t * 83 + 1);
-      plume(x0 - 0.16, y0, Math.PI, len, 0.13, 'rgba(255,250,236,0.95)', ['rgba(255,236,170,0.95)', 'rgba(242,194,48,0.6)', 'rgba(242,140,48,0)']);
-      nozzle(x0, y0, Math.PI, 0.13);
+      const top = (bb.y0 + sh.th) * s - 0.08, f = footOf(car);
+      // 脚板在车身局部的位置（没找到脚板就按收着画）
+      let fy = top - 0.3;
+      if (f) { const fp = f.GetPosition(), a = b.getAngle(), dx = fp.x - p.x, dy = fp.y - p.y; fy = -Math.sin(a) * dx + Math.cos(a) * dy; }
+      const d = top - fy, hl = Math.min(0.34, Math.max(0.12, d - 0.12)), yh = top - hl;
+      // 缸
+      plate(ctx, -0.12, yh, 0.24, hl + 0.06, 1);
+      ctx.fillStyle = STEEL[0]; ctx.fillRect(-0.15, yh - 0.03, 0.3, 0.05);
+      // 活塞杆（镀铬：亮 + 一道暗线）
+      if (fy + 0.05 < yh) {
+        ctx.fillStyle = '#C9CED4'; ctx.fillRect(-0.035, fy + 0.05, 0.07, yh - fy - 0.05);
+        ctx.fillStyle = 'rgba(40,44,50,0.35)'; ctx.fillRect(0.012, fy + 0.05, 0.014, yh - fy - 0.05);
+        // 弹簧：缸口到脚板，圈数固定，伸长了圈距变大
+        const y0 = yh - 0.03, y1 = fy + 0.06, n = 7, w = 0.15;
+        ctx.beginPath(); ctx.moveTo(-w, y0);
+        for (let i = 1; i <= n * 2; i++) ctx.lineTo(i % 2 ? w : -w, y0 + (y1 - y0) * i / (n * 2));
+        ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.strokeStyle = '#23262B'; ctx.lineWidth = 0.075; ctx.stroke();
+        ctx.strokeStyle = YELLOW; ctx.lineWidth = 0.045; ctx.stroke();
+      }
+      // 脚板：钢板 + 底下一层黑橡胶
+      plate(ctx, -C.LEG_FOOT, fy - 0.02, C.LEG_FOOT * 2, 0.07, 2);
+      ctx.fillStyle = '#1C1E22'; ctx.fillRect(-C.LEG_FOOT + 0.02, fy - 0.05, C.LEG_FOOT * 2 - 0.04, 0.03);
+      stripes(ctx, -C.LEG_FOOT, fy + 0.03, 0.12, 0.02, 0.03); stripes(ctx, C.LEG_FOOT - 0.12, fy + 0.03, 0.12, 0.02, 0.03);
       ctx.restore();
-      // 气流线（世界水平方向）
+    } else if (e.kind === 'float') {
+      ctx.save(); local();
+      const cx = (bb.x0 + bb.x1) / 2 * s, cy = bb.y1 * s + C.AIRBAG_H + 0.08, W = C.AIRBAG_W, H = C.AIRBAG_H;
+      const bag = () => {
+        ctx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const a = i / 48 * 2 * Math.PI, c = Math.cos(a), sn = Math.sin(a);
+          const x = cx + W * Math.sign(c) * Math.pow(Math.abs(c), 0.6), y = cy + H * Math.sign(sn) * Math.pow(Math.abs(sn), 0.6);
+          if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        }
+        ctx.closePath();
+      };
+      // 绑带：从气囊两侧往下勒到车身顶（深灰织带 + 黄扣）
+      for (const xx of [cx - W * 0.55, cx + W * 0.55]) {
+        ctx.fillStyle = '#2A2E34'; ctx.fillRect(xx - 0.05, bb.y1 * s - 0.12, 0.1, cy - bb.y1 * s + H * 0.2);
+        ctx.fillStyle = YELLOW; ctx.fillRect(xx - 0.07, bb.y1 * s + 0.02, 0.14, 0.07);
+      }
+      bag();
+      const g = ctx.createLinearGradient(0, cy + H, 0, cy - H);
+      g.addColorStop(0, '#F0904A'); g.addColorStop(0.55, '#DA6A26'); g.addColorStop(1, '#A94C18');
+      ctx.fillStyle = g; ctx.fill();
+      ctx.strokeStyle = '#7C3610'; ctx.lineWidth = 0.035; ctx.stroke();
+      // 两道竖缝、一道顶上的反光、气门
+      ctx.save(); bag(); ctx.clip();
+      ctx.strokeStyle = 'rgba(110,44,10,0.45)'; ctx.lineWidth = 0.025;
+      ctx.beginPath();
+      for (const xx of [cx - W * 0.55, cx + W * 0.55]) { ctx.moveTo(xx, cy - H); ctx.lineTo(xx, cy + H); }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,214,180,0.5)'; ctx.lineWidth = 0.06;
+      ctx.beginPath(); ctx.moveTo(cx - W * 0.75, cy + H * 0.62); ctx.quadraticCurveTo(cx - W * 0.2, cy + H * 0.86, cx + W * 0.3, cy + H * 0.7); ctx.stroke();
+      ctx.restore();
+      plate(ctx, cx + W * 0.62, cy + H * 0.78, 0.1, 0.16, 2);
+      ctx.fillStyle = '#1C1E22'; ctx.fillRect(cx + W * 0.62 - 0.02, cy + H * 0.78 + 0.14, 0.14, 0.04);
+      ctx.restore();
+    } else if (e.kind === 'steady') {
+      ctx.save(); local();
+      const cy = sh.axleY * s + 0.12, hx = 0.55, hy = 0.1;
+      plate(ctx, -hx, cy - hy, hx * 2, hy * 2, 0);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(-hx + 0.16, cy - hy + 0.03, hx * 2 - 0.32, hy * 2 - 0.06);
+      stripes(ctx, -hx, cy - hy, 0.14, hy * 2, 0.045); stripes(ctx, hx - 0.14, cy - hy, 0.14, hy * 2, 0.045);
+      ctx.fillStyle = STEEL[3];
+      for (const xx of [-hx + 0.22, hx - 0.22]) for (const yy of [cy - 0.045, cy + 0.045]) { ctx.beginPath(); ctx.arc(xx, yy, 0.022, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+    } else if (e.kind === 'fly') {
+      ctx.save(); local();
+      const x1 = bb.x0 * s - 0.06, x0 = x1 - C.JET_LEN, y0 = sh.axleY * s + 0.95, y1 = y0 + C.JET_H, t = 0.05;
+      // 支架：舱的前壁斜着连到车身尾部
+      ctx.strokeStyle = STEEL[1]; ctx.lineWidth = 0.07; ctx.lineCap = 'round';
+      ctx.beginPath();
+      const by = Math.max(bb.y0 * s + 0.1, Math.min(bb.y1 * s - 0.1, y0 - 0.5));
+      ctx.moveTo(x1 + t, y0 - t); ctx.lineTo(bb.x0 * s + 0.1, by);
+      ctx.moveTo(x1 + t, (y0 + y1) / 2); ctx.lineTo(bb.x0 * s + 0.1, Math.min(bb.y1 * s - 0.05, y1));
+      ctx.stroke();
+      // 舱里（剖开看）：暗的背板
+      ctx.fillStyle = 'rgba(16,20,26,0.62)'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 0.02;
+      ctx.beginPath(); for (let x = x0 + 0.15; x < x1; x += 0.2) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); } ctx.stroke();
+      // 三面壁
+      plate(ctx, x0, y1, x1 + 2 * t - x0, 2 * t, 2);
+      plate(ctx, x0, y0 - 2 * t, x1 + 2 * t - x0, 2 * t, 1);
+      plate(ctx, x1, y0 - 2 * t, 2 * t, y1 - y0 + 4 * t, 1);
+      // 舱口法兰、中间一道箍
+      plate(ctx, x0 - 0.05, y0 - 2 * t - 0.05, 0.07, y1 - y0 + 4 * t + 0.1, 2);
+      ctx.fillStyle = STEEL[0]; ctx.fillRect(x0 + 0.42, y0 - 2 * t - 0.02, 0.05, y1 - y0 + 4 * t + 0.04);
+      stripes(ctx, x0 + 0.08, y1 + 2 * t - 0.025, 0.3, 0.025, 0.03);
+      // 压力表：表盘 + 指针（剩余时间越多压力越高）
+      const gx = x1 - 0.18, gy = y1 + 2 * t + 0.12;
+      ctx.fillStyle = STEEL[1]; ctx.fillRect(gx - 0.02, y1 + 2 * t, 0.04, 0.05);
+      ctx.beginPath(); ctx.arc(gx, gy, 0.09, 0, Math.PI * 2); ctx.fillStyle = STEEL[0]; ctx.fill();
+      ctx.beginPath(); ctx.arc(gx, gy, 0.07, 0, Math.PI * 2); ctx.fillStyle = '#E9ECEF'; ctx.fill();
+      const na = Math.PI * (1.2 - 1.4 * Math.max(0, Math.min(1, e.t / e.total)));
+      ctx.strokeStyle = '#C8402A'; ctx.lineWidth = 0.018;
+      ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + Math.cos(na) * 0.06, gy + Math.sin(na) * 0.06); ctx.stroke();
+      ctx.restore();
+    } else if (e.kind === 'dash') {
+      // 轮毂电机发热：轮心外一圈暖光（叠加，随转速闪一点）+ 一道烧红的细环
+      for (const w of [car.rear, car.front]) {
+        const wp = w.body.getPosition(), sc = w.scale || 1, R = 0.5 * sc * k, X = sx(wp.x), Y = sy(wp.y);
+        const fl = 0.85 + 0.15 * Math.sin(t * 37 + wp.x);
+        const g = ctx.createRadialGradient(X, Y, 0.12 * sc * k, X, Y, R);
+        g.addColorStop(0, 'rgba(255,190,90,' + (0.55 * fl).toFixed(3) + ')'); g.addColorStop(0.4, 'rgba(255,150,50,' + (0.22 * fl).toFixed(3) + ')'); g.addColorStop(1, 'rgba(242,120,40,0)');
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, R, 0, Math.PI * 2); ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = 'rgba(255,170,70,' + (0.75 * fl).toFixed(3) + ')'; ctx.lineWidth = Math.max(1.2, 0.035 * k);
+        ctx.beginPath(); ctx.arc(X, Y, 0.17 * sc * k, 0, Math.PI * 2); ctx.stroke();
+      }
+      // 气流线（世界水平方向，车后）
       ctx.beginPath();
       for (let i = 0; i < 4; i++) {
-        const yy = sy(p.y) + (i - 1.5) * 0.42 * k, ph = (t * 3.1 + i * 0.37) % 1, x1 = sx(p.x) - (1.9 + ph * 1.2) * k;
+        const yy = sy(p.y) + (i - 1.5) * 0.42 * k, ph = (t * 3.1 + i * 0.37) % 1, x1 = sx(p.x + bb.x0 * s) - (0.3 + ph * 1.2) * k;
         ctx.moveTo(x1, yy); ctx.lineTo(x1 - (0.6 + 0.5 * ((i * 0.61) % 1)) * k, yy);
       }
       ctx.strokeStyle = 'rgba(10,14,20,0.12)'; ctx.lineWidth = 3; ctx.stroke();
-      ctx.strokeStyle = 'rgba(242,244,247,0.45)'; ctx.lineWidth = 1.2; ctx.stroke();
-    } else if (e.kind === 'fly') {
-      ctx.save(); local();
-      const hw = Math.min(0.62, (bb.x1 - bb.x0) * s * 0.28), y0 = bb.y0 * s + sh.th * s;
-      for (const xx of [-hw, hw]) {
-        const len = 0.8 + 0.12 * Math.sin(t * 39 + xx * 5);
-        plume(xx, y0 - 0.1, -Math.PI / 2, len, 0.11, 'rgba(240,248,255,0.85)', ['rgba(220,238,255,0.75)', 'rgba(170,205,240,0.35)', 'rgba(150,190,235,0)']);
-        nozzle(xx, y0 + 0.02, -Math.PI / 2, 0.11);
-      }
-      ctx.restore();
-    } else if (e.kind === 'jump') {
-      ctx.save(); local();
-      const out = Math.sin(Math.min(1, u * 2.6) * Math.PI / 2) * (u > 0.6 ? Math.max(0, 1 - (u - 0.6) / 0.4) : 1);
-      const top = bb.y0 * s + sh.th * s, L = 0.2 + 1.0 * out, n = 7, w = 0.17;
-      ctx.beginPath(); ctx.moveTo(0, top);
-      for (let i = 1; i <= n * 2; i++) ctx.lineTo((i % 2 ? w : -w) * (i === n * 2 ? 0 : 1), top - L * i / (n * 2));
-      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      ctx.strokeStyle = '#2A2D33'; ctx.lineWidth = 0.085; ctx.stroke();
-      ctx.strokeStyle = YELLOW; ctx.lineWidth = 0.05; ctx.stroke();
-      ctx.fillStyle = '#5B6169'; ctx.fillRect(-0.3, top - L - 0.07, 0.6, 0.07);
-      ctx.fillStyle = '#9AA1AA'; ctx.fillRect(-0.3, top - L - 0.012, 0.6, 0.012);
-      ctx.restore();
-    } else if (e.kind === 'float' && car.submerged > 0) {
-      const pool = session.terrain.poolAt(p.x);
-      // 气泡：车尾水下，往后上方飘（只画在水面以下）
-      ctx.save();
-      if (pool) { ctx.beginPath(); ctx.rect(sx(pool.x0), sy(pool.level), sx(pool.x1) - sx(pool.x0), sy(pool.bottom) - sy(pool.level) + k); ctx.clip(); }
-      local();
-      ctx.strokeStyle = 'rgba(230,245,250,0.7)'; ctx.lineWidth = lw(1.2);
-      ctx.beginPath();
-      for (let i = 0; i < 7; i++) {
-        const ph = (t * 1.4 + i / 7) % 1, r = 0.035 + 0.035 * ((i * 0.37) % 1);
-        const x = bb.x0 * s - 0.1 - ph * 1.1, y = sh.axleY * s + 0.1 + ph * 0.5 + 0.08 * Math.sin(t * 6 + i);
-        ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2);
-      }
-      ctx.stroke();
-      ctx.restore();
-      if (pool) {
-        // 尾迹：从车尾往后拖，不拖出水面以外
-        const xr = Math.max(pool.x0, Math.min(pool.x1, p.x + bb.x0 * s)), X = sx(xr), Y = sy(pool.level);
-        ctx.strokeStyle = 'rgba(242,248,250,0.55)'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
-        ctx.beginPath();
-        for (const [dy, l] of [[-0.05, 2.4], [0.09, 1.6]]) {
-          const ll = Math.min(l, xr - pool.x0);
-          if (ll > 0.1) { ctx.moveTo(X, Y + dy * k); ctx.lineTo(X - ll * k, Y + dy * k * (1 + 1.2 * ll / l)); }
-        }
-        ctx.stroke();
-      }
-    } else if (e.kind === 'steady') {
-      const top = Math.min(...[bb.x0, bb.x1].map(x => L2S(b, x * s, bb.y1 * s)[1])) - 0.35 * k;
-      const lwS = Math.max(1.5, 0.05 * k);
-      ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
-      for (let i = 0; i < 3; i++) {
-        const ph = (t * 1.2 + i * 0.33) % 1, X = sx(p.x) + (i - 1) * 0.9 * k, Y = top - (0.5 - ph * 0.4) * k, w = 0.2 * k;
-        ctx.globalAlpha = Math.max(0, Math.min(1, fade)) * 0.8 * Math.sin(ph * Math.PI);
-        ctx.beginPath(); ctx.moveTo(X - w, Y - w * 0.7); ctx.lineTo(X, Y); ctx.lineTo(X + w, Y - w * 0.7);
-        ctx.strokeStyle = HALO; ctx.lineWidth = lwS + 2; ctx.stroke();
-        ctx.strokeStyle = WHITE; ctx.lineWidth = lwS; ctx.stroke();
-      }
+      ctx.strokeStyle = 'rgba(242,244,247,0.42)'; ctx.lineWidth = 1.2; ctx.stroke();
     } else if (e.kind === 'grow') {
       const f = car.front, fp = f.body.getPosition(), R = C.WHEEL_RADIUS * (f.scale || 1);
       const X = sx(fp.x + R + 0.35), y0 = sy(fp.y + R), y1 = sy(fp.y - R), tk = 0.12 * k;
@@ -896,10 +1192,79 @@ function createWorldView(G) {
     const f = session.fluid != null ? session.fluid : session.phys && session.phys.fluid;
     return typeof f === 'function' ? f() : f || null;
   }
-  function drawFluid(ctx, th, tr, v, fl) {
+  // 每帧给粒子分一次类（车里的水、压在车底下和格栅底下的水，见 water-view.js 的 prepare），车里的水和别的水分两次画
+  function prepFluid(session, tr, fl) {
+    const car = session.phys.car, liq = session.phys.liquid, part = car.body;
+    const hold = liq && liq.kindAt && part && part.b ? { body: part.b, shape: part.shape, scale: part.scale } : null;
+    const cup = hold && part.shape.cavityArea > 0;
+    return waterView.prepare({ sx, sy, k }, fl.pos, fl.count, fl.radius, {
+      rect, vel: fl.vel,
+      held: cup ? (x, y) => liq.kindAt(hold, x, y) === 3 : null,
+      // 正上方 0.3 米压着东西（车身的笔画、封闭的气舱、轮子、浮箱这些刚体）：水面在它底下，不画水面线；格栅底下的水道同样
+      covered: (x, y) => {
+        if (hold) { const kd = liq.kindAt(hold, x, y + 0.3); if (kd === 1 || kd === 2) return true; }
+        const p = tr.poolAt(x);
+        if (p && y < grateY(p, x) + 0.05) return true;
+        return solidAt(session, x, y + 0.3);
+      },
+    });
+  }
+  // 这一点在不在哪个刚体里（地面除外：地面底下的水道上面判过了）
+  const probe = { x: 0, y: 0 };
+  let hit = false, hitGround = null;
+  const onFixture = fx => {
+    if (fx.GetBody() === hitGround || fx.IsSensor() || !fx.TestPoint(probe)) return true;
+    hit = true;
+    return false;
+  };
+  function solidAt(session, x, y) {
+    const ph = session.phys;
+    if (!ph || !ph.world || !ph.world.QueryPointAABB) return false;
+    probe.x = x; probe.y = y; hit = false; hitGround = ph.ground;
+    ph.world.QueryPointAABB(probe, onFixture);
+    return hit;
+  }
+  // 世界里 [x0, x1] × [y0, y1] 里的刚体形状（地面除外）加成 ctx 的子路径（屏幕坐标）；加了返回真。粒子水拿它补“泡在水里的笔画”
+  const qbox = { lowerBound: { x: 0, y: 0 }, upperBound: { x: 0, y: 0 } };
+  let solidCtx = null, solidN = 0;
+  const addFixture = fx => {
+    if (fx.GetBody() === hitGround || fx.IsSensor()) return true;
+    const sh = fx.GetShape(), xf = fx.GetBody().GetTransform(), p = xf.p, q = xf.q, c = solidCtx;
+    if (sh.GetType() === 2) {
+      const V = sh.m_vertices, n = sh.m_count;
+      for (let i = 0; i < n; i++) {
+        const X = sx(p.x + q.c * V[i].x - q.s * V[i].y), Y = sy(p.y + q.s * V[i].x + q.c * V[i].y);
+        if (i) c.lineTo(X, Y); else c.moveTo(X, Y);
+      }
+      c.closePath(); solidN++;
+    } else if (sh.GetType() === 0) {
+      const X = sx(p.x + q.c * sh.m_p.x - q.s * sh.m_p.y), Y = sy(p.y + q.s * sh.m_p.x + q.c * sh.m_p.y), Rr = sh.m_radius * k;
+      c.moveTo(X + Rr, Y); c.arc(X, Y, Rr, 0, Math.PI * 2); solidN++;
+    }
+    return true;
+  };
+  function solidsOf(session) {
+    const ph = session.phys;
+    if (!ph || !ph.world || !ph.world.QueryAABB) return null;
+    return (c, x0, y0, x1, y1) => {
+      qbox.lowerBound.x = x0; qbox.lowerBound.y = y0; qbox.upperBound.x = x1; qbox.upperBound.y = y1;
+      solidCtx = c; solidN = 0; hitGround = ph.ground;
+      ph.world.QueryAABB(qbox, addFixture);
+      solidCtx = null;
+      return solidN > 0;
+    };
+  }
+  // 水池格栅（车开的那一层）在 x 处的高度：岸坡 → 池底 → 岸坡（pool.poly 的下沿，往岸顶延长）
+  function grateY(p, x) {
+    const P = p.poly;
+    if (x < P[1][0]) return P[0][1] + (P[1][1] - P[0][1]) * (x - P[0][0]) / (P[1][0] - P[0][0]);
+    if (x > P[2][0]) return P[2][1] + (P[3][1] - P[2][1]) * (x - P[2][0]) / (P[3][0] - P[2][0]);
+    return p.bottom;
+  }
+  function drawFluid(ctx, th, tr, v, fl, prep, part, session) {
     const T = tex('caustics');
     waterView.drawWater(ctx, { sx, sy, k }, fl.pos, fl.count, fl.radius, {
-      rect, theme: th.key, vel: fl.vel, time: t, createCanvas: offscreen,
+      rect, theme: th.key, vel: fl.vel, time: t, createCanvas: offscreen, prep, part, solids: session ? solidsOf(session) : null,
       caustics: T ? img('caustics') : null, causticsRes: T ? T.res : 1,
       clip: c => clipAir(c, tr, v),
     });
@@ -960,7 +1325,7 @@ function createWorldView(G) {
     drawDeco(ctx, th, tr, v);
     drawMarkers(ctx, th, tr, v);
     drawPickups(ctx, tr, v);
-    const props = propsOf(session), fluid = fluidOf(session);
+    const props = propsOf(session), fluid = fluidOf(session), wprep = fluid ? prepFluid(session, tr, fluid) : null;
     if (props) drawProps(ctx, th, props, v);
     drawSediment(ctx, tr, v);
     drawGrates(ctx, tr, v);
@@ -968,10 +1333,10 @@ function createWorldView(G) {
     drawFx(ctx, false);
 
     // 车：技能效果、整车、套着的球、技能标签
-    drawPart(ctx, session);
+    drawPart(ctx, session, wprep && wprep.held ? c => drawFluid(c, th, tr, v, fluid, wprep, 'held') : null);
 
     // 水盖在车上面：有粒子水就画粒子（水池、雨、水炮的水柱、车接的水都在里面），没有就画多边形的水池和雨丝
-    if (fluid) drawFluid(ctx, th, tr, v, fluid);
+    if (fluid) drawFluid(ctx, th, tr, v, fluid, wprep, 'rest', session);
     else drawWater(ctx, th, tr, v, session.time);
     drawFx(ctx, true);
     if (!fluid) drawRain(ctx, th, session, tr, v);
@@ -998,7 +1363,7 @@ function createWorldView(G) {
     ctx.restore();
   }
 
-  return { update, draw, view, sx, sy, cam, puff };
+  return { update, draw, view, sx, sy, cam, puff, propEvent };
 }
 
 module.exports = { createWorldView };
