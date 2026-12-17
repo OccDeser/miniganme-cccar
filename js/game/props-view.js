@@ -446,7 +446,8 @@ function pontoon(ctx, p, c, P) {
   ctx.restore();
 }
 
-// 拦网：水面上拴着的浮木，黄黑相间，下面挂一道网裙。meta.skirt 网裙深（米，默认 0.35，给 0 不画）；meta.tether 拴的缆
+// 拦网：水面上拴着的浮木，黄黑相间，下面挂一道网裙、上面一道网栏。meta.skirt 网裙深（米，默认 0.35，给 0 不画）；
+// meta.fence 网栏高（米，默认 0 不画；两根立柱 + 顶杆，碰撞外形在物理里）；meta.tether 拴的缆。polys 只有浮木一块
 function boom(ctx, p, c, P) {
   const m = p.meta || {}, px = 1 / c.k, b = bb(p.polys), r = b.h / 2;
   tethers(ctx, c, P, m.tether);
@@ -459,6 +460,19 @@ function boom(ctx, p, c, P) {
     ctx.lineWidth = px; ctx.strokeStyle = 'rgba(20,22,26,0.7)'; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(b.x0 + 0.1, b.y0 - sk); ctx.lineTo(b.x1 - 0.1, b.y0 - sk);
     ctx.lineWidth = 2 * px; ctx.strokeStyle = P.rope; ctx.stroke();
+  }
+  const fe = m.fence || 0;
+  if (fe > 0) {
+    const xa = b.x0 + 0.05, xb = b.x1 - 0.05, top = b.y1 + fe;
+    ctx.beginPath();
+    for (let x = xa + 0.2; x < xb - 0.1; x += 0.2) { ctx.moveTo(x, b.y1); ctx.lineTo(x, top - 0.04); }
+    for (let y = b.y1 + 0.18; y < top - 0.08; y += 0.18) { ctx.moveTo(xa, y); ctx.lineTo(xb, y); }
+    ctx.lineWidth = px; ctx.strokeStyle = 'rgba(20,22,26,0.75)'; ctx.stroke();
+    ctx.fillStyle = P.steel;
+    ctx.fillRect(xa, b.y1 - 0.02, 0.1, fe + 0.02); ctx.fillRect(xb - 0.1, b.y1 - 0.02, 0.1, fe + 0.02);
+    ctx.fillStyle = P.steelHi; ctx.fillRect(xa, top - 0.08, xb - xa, 0.08);
+    ctx.lineWidth = px; ctx.strokeStyle = P.dark;
+    ctx.strokeRect(xa, b.y1 - 0.02, 0.1, fe + 0.02); ctx.strokeRect(xb - 0.1, b.y1 - 0.02, 0.1, fe + 0.02); ctx.strokeRect(xa, top - 0.08, xb - xa, 0.08);
   }
   roundRect(ctx, b.x0, b.y0, b.w, b.h, r);
   ctx.fillStyle = P.yellow; ctx.fill();
@@ -642,8 +656,9 @@ function drawbridge(ctx, p, c, P) {
   const mast = m.mast || [hinge[0] - 0.5, hinge[1] + 4.5];
   const bs = m.bucketSize || [0.9, 1], bk = m.bucket || [mast[0] - 1, mast[1] - 2.2];
   const fill = Math.max(0, Math.min(1, m.fill || 0));
-  // 桅杆：桁架柱，顶上伸一根横臂到水桶上方
+  // 桅杆：桁架柱，顶上伸一根横臂到水桶上方。meta.sheave：钢缆走的是路面下的导向滑轮（mast 就是滑轮），没有桅杆
   const mx = c.sx(mast[0]), w = 0.36 * k, Yt = c.sy(mast[1] + 0.2), Yb = c.sy(m.ground != null ? m.ground : hinge[1] - 0.3);
+  if (!m.sheave) {
   ctx.beginPath();
   ctx.moveTo(mx - w / 2, Yt); ctx.lineTo(mx - w / 2, Yb); ctx.moveTo(mx + w / 2, Yt); ctx.lineTo(mx + w / 2, Yb);
   ctx.lineWidth = Math.max(2, 0.07 * k); ctx.strokeStyle = P.steelLo; ctx.stroke();
@@ -653,6 +668,7 @@ function drawbridge(ctx, p, c, P) {
   const ax = c.sx(bk[0]);
   ctx.fillStyle = P.steelLo; ctx.fillRect(Math.min(mx, ax) - 0.1 * k, Yt - 0.06 * k, Math.abs(ax - mx) + 0.2 * k, 0.14 * k);
   stripes(ctx, P, mx - w / 2 - 2, Yb - 0.5 * k, mx + w / 2 + 2, Yb, Math.max(5, 0.18 * k));
+  }
   // 缆：桥面远端 → 桅杆顶 → 横臂端 → 桶
   const bTop = [bk[0], bk[1] + bs[1] / 2 + 0.25];
   cable(ctx, c, P, [tip, mast, [bk[0], mast[1]], bTop], 0, 0.03);
@@ -846,6 +862,27 @@ function cannon(ctx, p, c, P) {
   ctx.beginPath(); ctx.arc(rx, top, Math.max(1.5, 0.06 * k), 0, Math.PI * 2); ctx.fillStyle = P.steelHi; ctx.fill();
 }
 
+// 坡（称重台前上台子的斜坡）：静态的混凝土三角，世界坐标在 polys 里（x = y = 0）
+function ramp(ctx, p, c, P) {
+  const wps = worldPolys(p);
+  concreteFill(ctx, c, P, wps);
+  for (const pts of wps) {
+    let top = 0;
+    for (let i = 1; i < pts.length; i++) if (pts[i][1] > pts[top][1]) top = i;
+    const a = pts[(top + pts.length - 1) % pts.length], b = pts[top];
+    ctx.beginPath(); ctx.moveTo(c.sx(a[0]), c.sy(a[1])); ctx.lineTo(c.sx(b[0]), c.sy(b[1]));
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(230,236,244,0.85)'; ctx.stroke();
+  }
+}
+// 格栅：一排钢条（水滴漏得下去，轮子压不进去），世界坐标
+function grate(ctx, p, c, P) {
+  for (const pts of worldPolys(p)) {
+    wpoly(ctx, c, pts); ctx.fillStyle = P.steelLo; ctx.fill();
+    const b = bb([pts]);
+    ctx.fillStyle = P.steelHi; ctx.fillRect(c.sx(b.x0), c.sy(b.y1), Math.max(1, b.w * c.k), Math.max(1, 0.03 * c.k));
+  }
+}
+
 // 不认识的类型：钢板，描边
 function generic(ctx, p, c, P) {
   enter(ctx, p, c);
@@ -853,7 +890,7 @@ function generic(ctx, p, c, P) {
   ctx.restore();
 }
 
-const DRAW = { crate, seesaw, weighbridge, gate, plank, pontoon, boom, dock, springpad, pendulum, elevator, drawbridge, tank, dumpramp, cannon };
+const DRAW = { crate, seesaw, weighbridge, gate, ramp, plank, pontoon, boom, dock, springpad, pendulum, elevator, drawbridge, grate, tank, dumpramp, cannon };
 
 function drawProp(ctx, p, cam) {
   const P = palette(cam.theme || 'c1');
