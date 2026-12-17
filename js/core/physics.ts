@@ -14,7 +14,7 @@ import { b2BodyType, b2EdgeShape, b2LinearStiffness, b2PolygonShape, b2Prismatic
 import type { b2Body, b2Fixture, b2PrismaticJoint, b2WheelJoint, XY } from '@box2d/core';
 import C = require('./config');
 import { BodyView } from './body-view';
-import { barShape, createFluid, particleArea, particleMass } from './fluid';
+import { createFluid, particleArea, particleMass } from './fluid';
 import type { Holder } from './fluid';
 import { mulberry32 } from './rng';
 import { SKILLS } from './skills';
@@ -113,8 +113,12 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     }
   }
 
-  // 水池格栅：一根根短横条，也是地面的夹具
-  for (const pool of terrain.pools) for (const bar of pool.grate) ground.CreateFixture({ shape: barShape(bar), friction: C.GROUND_FRICTION });
+  // 水池格栅：一根根短横条，也是地面的夹具。每根只有上表面一条单面边：轮子从上面压着走；
+  // 桨轮、星轮的辐条从缝里伸下去以后，从下面转上来会穿过横条，不会卡死在格栅里（实心横条会卡）
+  for (const pool of terrain.pools) for (const [x0, y0, x1, y1] of pool.grate) {
+    const shape = new b2EdgeShape().SetOneSided({ x: 2 * x1 - x0, y: 2 * y1 - y0 }, { x: x1, y: y1 }, { x: x0, y: y0 }, { x: 2 * x0 - x1, y: 2 * y0 - y1 });
+    ground.CreateFixture({ shape, friction: C.GROUND_FRICTION });
+  }
 
   const fluid = createFluid(world, terrain, rand);
   const stepConf = { velocityIterations: 8, positionIterations: 3, particleIterations: fluid.iterations };
@@ -324,11 +328,12 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
       car.front.mulTarget = C.GROW_MUL; car.rear.mulTarget = C.GROW_MUL;
       setMotors(1, C.GROW_MUL);
     } else if (kind === 'jump') {
-      // 弹簧腿：车身底部中间一块脚板，棱柱关节往下伸，马达把脚板压向地面，反作用力把车顶起来
+      // 弹簧腿：车身底部中间一块脚板，棱柱关节往下伸，马达把脚板压向地面，反作用力把车顶起来。
+      // 脚板没有摩擦：有摩擦的话车往前跑时脚板被地面拽住，车会被绊得往后翻，水平速度也没了
       const top = (bb.y0 + sh.th) * s - 0.08, lowest = sh.axleY * s - wheelReach();
       const p = b.GetWorldPoint({ x: 0, y: top }, new b2Vec2());
       const foot = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: p, angle: b.GetAngle(), linearVelocity: b.GetLinearVelocity(), userData: { car: true } });
-      foot.CreateFixture({ shape: new b2PolygonShape().SetAsBox(C.LEG_FOOT, 0.05), density: C.LEG_MASS / (C.LEG_FOOT * 0.2), friction: 1, filter: { groupIndex: CAR_GROUP } });
+      foot.CreateFixture({ shape: new b2PolygonShape().SetAsBox(C.LEG_FOOT, 0.05), density: C.LEG_MASS / (C.LEG_FOOT * 0.2), friction: 0, filter: { groupIndex: CAR_GROUP } });
       const jd = new b2PrismaticJointDef();
       jd.bodyA = b; jd.bodyB = foot;
       jd.localAnchorA.Set(0, top); jd.localAnchorB.Set(0, 0); jd.localAxisA.Set(0, -1);

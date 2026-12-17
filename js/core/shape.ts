@@ -1,7 +1,7 @@
 // 把一个字变成物理形状。只看字形：
 //   segs   每一笔拆成的直线段（碰撞体）
 //   cells  把字框切成小格：实心（笔画）、封闭（被笔画围住，水进不去）、凹槽（开口朝上，能盛水）
-// 浮力、接雨、重心都从这些数据算，和字的意思无关（水的模型在 water.ts）。
+// 质量、气舱、凹槽面积、重心从这些数据算，和字的意思无关。物理夹具（physics.ts）用 segs，浮沉估算（traits.ts）用格子和 segs。
 import glyphs = require('./glyphs');
 import C = require('./config');
 import { preset } from './presets';
@@ -339,7 +339,7 @@ function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): S
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
     cells: { x: Float32Array.from(cellsX), y: Float32Array.from(cellsY), kind: Uint8Array.from(cellsK), n: cellsK.length },
     cellArea: cs * cs,
-    grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：雨滴查格子、water.ts 算各个倾角下的凹槽
+    grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：fluid.ts 判断粒子在不在车身凹槽里、往凹槽里倒水时用
     cell: cs,
     cavity,                                   // 车身端正时的凹槽格序号（低到高）
     cavityArea: cavity.length * cs * cs,      // 车身端正时的凹槽面积（粗算；准确的容量用 water.capacity）

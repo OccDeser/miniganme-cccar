@@ -29,7 +29,7 @@ function shoot(T, chapter, sc) {
   T.step(3);
   T.G.toasts.length = 0;
   const s = () => T.S().session;
-  const x = () => s().phys.car.body.body.getPosition().x;
+  const x = () => s().phys.car.body.b.GetPosition().x;
   if (sc.time != null) T.until(() => s().time >= sc.time, 600);
   else T.until(() => x() >= sc.at || s().state !== 'play', 60 * 40);
   T.G.toasts.length = 0;

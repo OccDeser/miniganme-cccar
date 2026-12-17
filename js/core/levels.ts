@@ -134,11 +134,11 @@ const CHAPTERS: Chapter[] = [
   },
   {
     name: '第二章 · 过河',
-    desc: '封闭的字浮得起来，笔画能划水，沉底就陷进淤泥',
+    desc: '封闭的字浮得起来，笔画能划水',
     levels: [
       {
         name: '涉水',
-        tip: '浅水也有淤泥，轮子要会划水',
+        tip: '浅水里轮子也要会划水',
         start: S(), items: {},
         targetTime: 52, targetRain: 80, timeLimit: 85,
         segments: [

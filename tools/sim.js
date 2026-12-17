@@ -8,6 +8,7 @@
 const { createSession, LEVELS } = require('../js/core/session.js');
 const { buildShape } = require('../js/core/shape.js');
 const { skillOf } = require('../js/core/skills.js');
+const { mulberry32 } = require('../js/core/rng.js');
 
 function parseSetup(str) {
   if (!str) return null;
@@ -16,8 +17,10 @@ function parseSetup(str) {
 }
 
 // 跑一局，返回结果。script：按位置触发的道具脚本，或 'auto'
+// 粒子系统内部排序用 Math.random 挑基准，每局前换成固定种子，同样的输入结果才一样
 function run(li, setupStr, script, opt) {
   opt = opt || {};
+  Math.random = mulberry32(opt.seed || 1);
   const s = createSession(li, parseSetup(setupStr), { seed: 1 });
   const auto = script === 'auto';
   const plan = auto ? [] : (script || '').split(',').filter(Boolean).map(t => {

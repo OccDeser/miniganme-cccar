@@ -1,4 +1,4 @@
-// 刚体的只读视图：画面层（js/game）原来按 planck 的小写接口读车的位置、角度、速度、包围盒和接触点，
+// 刚体的只读视图：画面层（js/game）按小写接口读车的位置、角度、速度、包围盒和接触点（原来的 planck 接口），
 // 换成 Box2D 以后用这个视图包一层，画面层不用改。只能读，不能施力（物理只在 physics.ts 里建、在引擎里算）。
 //   view.b 是真正的 b2Body
 import { b2BodyType, b2Vec2, b2WorldManifold } from '@box2d/core';

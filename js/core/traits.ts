@@ -78,14 +78,16 @@ function waterline(bs: Shape, ws: Shape, withCavity: boolean): number | null {
     }
     return n * cs * cs;
   };
-  // 格子数的面积和细网格的面积不完全一样，按比例校一下
-  const scale = (sh: Shape, cav: boolean) => {
+  // 格子数的面积和细网格的面积不完全一样，按比例校一下；很细的字（如「一」）格子里没有墨，就把湿面积按高度均摊
+  const part = (sh: Shape, cav: boolean, dy: number) => {
     const coarse = below(sh, 1e9, 0, cav), fine = wetArea(sh) + (cav ? sh.cavityArea * C.CAVITY_LIFT : 0);
-    return coarse > 0 ? fine / coarse : 1;
+    if (coarse > 0) return (L: number) => below(sh, L, dy, cav) * fine / coarse;
+    const y0 = sh.bbox.y0 + dy, h = Math.max(1e-6, sh.bbox.y1 - sh.bbox.y0);
+    return (L: number) => fine * Math.max(0, Math.min(1, (L - y0) / h));
   };
-  const kb = scale(bs, withCavity), kw = scale(ws, false);
-  const disp = (L: number) => below(bs, L, 0, withCavity) * kb + 2 * below(ws, L, bs.axleY, false) * kw;
-  let lo = bs.bbox.y0 - 2 * ws.reach, hi = bs.bbox.y1 + bs.th;
+  const db = part(bs, withCavity, 0), dw = part(ws, false, bs.axleY);
+  const disp = (L: number) => db(L) + 2 * dw(L);
+  let lo = bs.bbox.y0 - 2 * ws.reach, hi = Math.max(bs.bbox.y1 + bs.th, bs.axleY + ws.reach);   // 车身顶和轮顶取高的
   if (rho * disp(hi) < M) return null;
   for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (rho * disp(m) < M) lo = m; else hi = m; }
   return (lo + hi) / 2;
