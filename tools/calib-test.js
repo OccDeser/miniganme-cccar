@@ -126,6 +126,35 @@ function main() {
   }
   for (const spec of ['small/box/small', 'paddle/box/paddle', 'circle/cup/circle']) note(`同一个池子 ${spec}：${fmt(runs(spec, ford, 40))}`);
 
+  // ---- 球（仓鼠球）：车的轮子靠摩擦推内壁，引擎算滚动。车越重越滚得动；带着冲劲滚过 3 米的坑、上 1 米的台阶，车在球里不翻
+  console.log('== 球（开局就套上，' + C.BALL_TIME + ' 秒）');
+  const pit3 = [{ t: 'flat', len: 10 }, { t: 'pit', w: 3, d: 2, wall: 0 }, { t: 'flat', len: 30 }];
+  const step1 = [{ t: 'flat', len: 12 }, { t: 'steps', n: 1, h: 1, w: 30 }];
+  const flat = [{ t: 'flat', len: 60 }];
+  const inBall = (spec, segs, secs, seed) => {
+    seeded(seed);
+    const s = createSession(carDef(spec, segs));
+    s.items.ball = 1;
+    if (!s.useBall()) return null;
+    let tilt = 0, x2 = null;
+    for (let i = 0; i < secs * 60 && s.state === 'play'; i++) {
+      s.update(1 / 60);
+      if (s.phys.car.ball) tilt = Math.max(tilt, Math.abs(s.phys.car.body.b.GetAngle()) * 57.3);
+      if (x2 == null && s.time >= 2) x2 = s.phys.x();
+    }
+    return { x: s.phys.x(), win: !!(s.result && s.result.win), tilt, x2, resets: s.phys.car.resets };
+  };
+  const bf = rs => rs.map(d => d ? (d.win ? '过' : '停在' + d.x.toFixed(0) + 'm') + ' 倾角≤' + d.tilt.toFixed(0) + '°' : '没套上').join(' / ');
+  for (const spec of ['circle/box/circle', 'small/bar/small', 'big/boat/big']) {
+    const p = SEEDS.map(k => inBall(spec, pit3, 12, k)), st = SEEDS.map(k => inBall(spec, step1, 12, k));
+    expect(p.every(d => d && d.win && d.resets === 0), `${spec} 套着球滚过 3 米宽的坑：${bf(p)}`);
+    expect(st.every(d => d && d.win && d.resets === 0), `${spec} 套着球滚上 1 米的台阶：${bf(st)}`);
+    expect(p.concat(st).every(d => d && d.tilt < 45), `${spec} 在球里不翻（倾角 < 45°）`);
+  }
+  const acc = spec => inBall(spec, flat, 3, 1).x2 - 3;
+  const light = acc('small/bar/small'), heavy = acc('big/boat/big');
+  expect(heavy > light + 1, `车越重球滚得越快：起步 2 秒 small/bar ${light.toFixed(1)} 米，big/boat ${heavy.toFixed(1)} 米`);
+
   console.log(fails ? `${fails} 条没过` : '全部通过');
   if (fails) process.exitCode = 1;
 }

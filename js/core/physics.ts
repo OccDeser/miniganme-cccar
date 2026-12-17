@@ -6,12 +6,13 @@
 //          闭合的笔画里面是空的，水进不去，靠排开的水浮起来
 //   车     车身 + 两个轮子，轮子用 WheelJoint：马达 + 弹簧悬挂。没有扶正力；四脚朝天太久就把车重新摆正放回路上
 //   水     粒子（fluid.ts）：水池、雨、车里接到的水
-//   道具   球 = 一圈细刚体组成的空心球；装置 = 弹簧腿（棱柱关节）、气囊（多一个封闭形状）、配重块（高密度夹具）、
+//   道具   球 = 仓鼠球：外面一个实心圆（只碰地面、机关、水），里面一圈内壁（只碰车），车用 WheelJoint 挂在球心上，轮子踩着内壁带球滚；
+//          装置 = 弹簧腿（棱柱关节）、气囊（多一个封闭形状）、配重块（高密度夹具）、
 //          加力（马达）、变大（轮子夹具放大重建）、喷射（往压力舱里注水，水从舱口冲出去，车被反冲往前）
 // 给机关（#19）用：world、ps（粒子系统）、ground（地面刚体），afterStep 里可以挂每步的回调。
 import '@box2d/particles/dist/particles/src';   // 给 b2World 加上粒子系统（要在建世界之前载入）
-import { b2BodyType, b2EdgeShape, b2LinearStiffness, b2PolygonShape, b2PrismaticJointDef, b2Vec2, b2WheelJointDef, b2World } from '@box2d/core';
-import type { b2Body, b2Fixture, b2PrismaticJoint, b2WheelJoint, XY } from '@box2d/core';
+import { b2BodyType, b2CircleShape, b2EdgeShape, b2MotorJointDef, b2LinearStiffness, b2PolygonShape, b2PrismaticJointDef, b2Vec2, b2WheelJointDef, b2World } from '@box2d/core';
+import type { b2Body, b2Fixture, b2Joint, b2PrismaticJoint, b2WheelJoint, XY } from '@box2d/core';
 import C = require('./config');
 import { BodyView } from './body-view';
 import { createFluid, particleArea, particleMass } from './fluid';
@@ -28,6 +29,9 @@ declare module '@box2d/core' {
 
 const G = 10;
 const CAR_GROUP = -1;                       // 车上的零件（含装置）互不碰撞
+// 碰撞类别：球的外壳不碰车（车在球里面），球的内壁只碰车。地面、机关是默认类别（1），什么都碰；粒子水不看类别，什么夹具都碰
+const CAT_CAR = 0x0002, CAT_BALL = 0x0004, CAT_SHELL = 0x0008;
+const CAR_FILTER = { groupIndex: CAR_GROUP, categoryBits: CAT_CAR };
 const GROW_STEPS = [0.35, 0.5, 0.65, 0.8, 1];
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -78,12 +82,12 @@ function polyBoxes(pts: XY[], th: number, closed: boolean): StrokeBox[] {
   return out;
 }
 
-// 把一组矩形装到刚体上，总质量 mass（密度 = mass / 总面积）。group：碰撞组（车上的零件是 CAR_GROUP，互不碰撞）
-function addBoxes(b: b2Body, boxes: StrokeBox[], mass: number, friction: number, group: number): b2Fixture[] {
+// 把一组矩形装到刚体上，总质量 mass（密度 = mass / 总面积）。filter：碰撞过滤（车上的零件是 CAR_FILTER，互不碰撞）
+function addBoxes(b: b2Body, boxes: StrokeBox[], mass: number, friction: number, filter: { groupIndex?: number; categoryBits?: number; maskBits?: number }): b2Fixture[] {
   const area = boxes.reduce((t, x) => t + 4 * x.hx * x.hy, 0) || 1;
   return boxes.map(x => b.CreateFixture({
     shape: new b2PolygonShape().SetAsBox(x.hx, x.hy, { x: x.cx, y: x.cy }, x.a),
-    density: mass / area, friction, filter: { groupIndex: group },
+    density: mass / area, friction, filter,
   }));
 }
 
@@ -164,7 +168,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   function fitFixtures(part: Part, s: number) {
     const b = part.b;
     for (let f = b.GetFixtureList(); f;) { const n = f.GetNext(); if (!isGadget(f)) b.DestroyFixture(f); f = n; }
-    addBoxes(b, strokeBoxes(part.shape, s), part.shape.mass, part.role === 'body' ? C.BODY_FRICTION : C.WHEEL_FRICTION, CAR_GROUP);
+    addBoxes(b, strokeBoxes(part.shape, s), part.shape.mass, part.role === 'body' ? C.BODY_FRICTION : C.WHEEL_FRICTION, CAR_FILTER);
     part.scale = s;
   }
 
@@ -204,8 +208,11 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     }
     return imp / dt;
   }
-  // 马达扭矩上限 = 抓地：MOTOR_GRIP × 轮子压在地上的力 × 轮子半径（就是摩擦能传的最大扭矩），夹在 MOTOR_TORQUE_FREE 和 MOTOR_TORQUE 之间
+  // 马达扭矩上限 = 抓地：MOTOR_GRIP × 轮子压在地上的力 × 轮子半径（就是摩擦能传的最大扭矩），夹在 MOTOR_TORQUE_FREE 和 MOTOR_TORQUE 之间。
+  // 在球里用 ballTau（startBall 里按车重和车在球里的位置算好）
+  let ballTau = 0, ballSteady: b2Joint | null = null;
   function torqueLimit(w: Part, dt: number) {
+    if (car.ball) return Math.min(C.MOTOR_TORQUE, ballTau);
     const t = C.MOTOR_GRIP * wheelLoad(w.b, dt) * w.shape.reach * w.scale;
     return Math.max(C.MOTOR_TORQUE_FREE, Math.min(C.MOTOR_TORQUE, t));
   }
@@ -279,41 +286,75 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   }
 
   // 四脚朝天太久：把车重建在当前位置上方（新刚体，静止）。车里的水留在原地
+  // 只看车脚下（±1.6 米）比这里高不到 1 米的地面：更高的是坑壁、井壁，车往离开坑壁的方向挪一点，不能借着翻车从坑里“长”出去
   function resetCar() {
-    const x = car.body.b.GetPosition().x;
+    let x = car.body.b.GetPosition().x;
+    const g0 = terrain.groundY(x);
+    for (let dx = 0.2; dx <= 1.6; dx += 0.2) {
+      if (terrain.groundY(x + dx) > g0 + 1) { x -= 1.7 - dx; break; }
+      if (terrain.groundY(x - dx) > g0 + 1) { x += 1.7 - dx; break; }
+    }
+    const g1 = terrain.groundY(x);
     let gy = -1e9;
-    for (let dx = -2.5; dx <= 2.5; dx += 0.25) gy = Math.max(gy, terrain.groundY(x + dx));
+    for (let dx = -1.6; dx <= 1.6; dx += 0.2) { const g = terrain.groundY(x + dx); if (g <= g1 + 1) gy = Math.max(gy, g); }
     if (car.effect) endEffect();
     buildCar(car.body.shape, car.front.shape, car.rear.shape, x, gy + Math.max(car.front.shape.reach, car.rear.shape.reach) + 0.4);
     car.flipTime = 0;
     car.resets++;
   }
 
-  // ---------------------------------------------------------------- 道具：球
-  // 一圈细矩形组成的空心球（一个刚体），带着车的速度；车被挪进球的底部，轮子压在内壁上，靠摩擦带着球滚
+  // ---------------------------------------------------------------- 道具：球（仓鼠球）
+  // 球是一个刚体：外面一个实心圆（只碰地面、机关和水，不碰车：滚起来是正圆，不颠），里面一圈细矩形是内壁（只碰车）。
+  // 车身用 WheelJoint 挂在球心上：车只能沿自己的“上”方向滑、绕着球心转，车的重量把轮子压在内壁上；
+  // 另有一个只管转角的 MotorJoint 让车身保持水平（扭矩有上限），车在球里不翻跟头。
+  // 轮子的马达照常转，靠摩擦把内壁往后蹬，球就往前滚。球带着车原来的速度（按纯滚动设好角速度）：冲过坑、冲上坎靠的是动量
   function startBall() {
-    const R = C.BALL_RADIUS, th = C.BALL_TH;
+    const R = C.BALL_RADIUS, th = C.BALL_TH, Rin = R - C.BALL_WALL;
     const wf = car.front.b.GetPosition(), wr = car.rear.b.GetPosition();
     const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2;
-    const rr = R - th - wheelReach() - 0.08;
-    const yw = -Math.sqrt(Math.max(0.1, rr * rr - C.AXLE_X * C.AXLE_X));   // 轮轴在球心下面多深
+    const dw = Rin - wheelReach() - 0.02;                                       // 轮心离球心多远：轮子刚好贴着内壁
+    const h = Math.sqrt(Math.max(0.05, dw * dw - C.AXLE_X * C.AXLE_X));          // 轮轴在球心下面多深
     let cy = -1e9;
     for (let dx = -R; dx <= R; dx += 0.1) cy = Math.max(cy, terrain.groundY(mx + dx) + Math.sqrt(Math.max(0, R * R - dx * dx)));
-    cy = Math.max(cy + th + 0.04, my - yw);
+    cy = Math.max(cy + 0.02, my + h);
     const vel = car.body.b.GetLinearVelocity().Clone();
-    placeCar(mx, cy + yw);
+    placeCar(mx, cy - h);
+    const b = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: { x: mx, y: cy }, linearVelocity: vel, angularVelocity: -vel.x / R });
+    b.CreateFixture({
+      shape: new b2CircleShape(R), density: C.BALL_SKIN_MASS / (Math.PI * R * R), friction: C.BALL_FRICTION,
+      filter: { categoryBits: CAT_BALL, maskBits: 0xffff & ~(CAT_CAR | CAT_SHELL) },
+    });
     const n = C.BALL_SEGS, pts: XY[] = [];
-    for (let i = 0; i < n; i++) pts.push({ x: R * Math.cos(i / n * 2 * Math.PI), y: R * Math.sin(i / n * 2 * Math.PI) });
-    const b = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: { x: mx, y: cy }, linearVelocity: vel });
-    addBoxes(b, polyBoxes(pts, th, true), C.BALL_MASS, C.BALL_FRICTION, 0);
-    fluid.clearCircle(mx, cy, R);
+    for (let i = 0; i < n; i++) pts.push({ x: (Rin + th) * Math.cos(i / n * 2 * Math.PI), y: (Rin + th) * Math.sin(i / n * 2 * Math.PI) });
+    addBoxes(b, polyBoxes(pts, th, true), C.BALL_MASS, C.BALL_FRICTION, { categoryBits: CAT_SHELL, maskBits: CAT_CAR });
+    // 车挂在球心上：沿车身的“上”方向能滑（车重把轮子压在内壁上），绕球心自由转
+    const jd = new b2WheelJointDef();
+    jd.bodyA = car.body.b; jd.bodyB = b;
+    jd.localAnchorA.Set(0, h + car.body.shape.axleY * car.body.scale);
+    jd.localAnchorB.Set(0, 0);
+    jd.localAxisA.Set(0, 1);
+    jd.enableMotor = false; jd.stiffness = 0; jd.damping = 0;
+    jd.enableLimit = true; jd.lowerTranslation = -0.5; jd.upperTranslation = 0.5;
+    world.CreateJoint(jd);
+    // 马达扭矩：按车重（含车里的水）平分到两个轮子 × BALL_GRIP × 轮子半径——车越重，蹬内壁的力越大，球滚得越有劲。
+    // 轮子蹬内壁的摩擦力 F = 2τ / r 对球心有 F × Rin 的力矩，会把车顺着内壁往上掀（车在球里绕球心转圈、翻跟头）。
+    // 所以车身上挂一个“平衡”：车身和地面之间一个只管转角的 MotorJoint（不管位置），把车身拉回水平，扭矩上限 BALL_STEADY × F × Rin
+    const wm = weight().kg;
+    ballTau = C.BALL_GRIP * wm * G / 2 * wheelReach();
+    const md = new b2MotorJointDef();
+    md.Initialize(ground, car.body.b);
+    md.angularOffset = 0; md.maxForce = 0; md.correctionFactor = 0.3;
+    md.maxTorque = C.BALL_STEADY * (2 * ballTau / wheelReach()) * Rin;
+    ballSteady = world.CreateJoint(md);
+    fluid.clearCircle(mx, cy, R, holder());   // 球里的水删掉，车里接的水留着
     car.ball = { body: new BodyView(b), R };
     car.ghost = true;
   }
 
   function stopBall() {
     if (!car.ball) return;
-    world.DestroyBody(car.ball.body.b);
+    if (ballSteady) { world.DestroyJoint(ballSteady); ballSteady = null; }
+    world.DestroyBody(car.ball.body.b);   // 挂车的关节跟着一起删
     car.ball = null;
     car.ghost = false;
   }
@@ -321,7 +362,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   // ---------------------------------------------------------------- 道具：装置（技能）
 
   function gadgetFixtures(boxes: StrokeBox[], mass: number) {
-    return addBoxes(car.body.b, boxes, mass, C.BODY_FRICTION, CAR_GROUP);
+    return addBoxes(car.body.b, boxes, mass, C.BODY_FRICTION, CAR_FILTER);
   }
 
   function startSkill(kind: SkillKind) {
@@ -338,7 +379,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
       const top = (bb.y0 + sh.th) * s - 0.08, lowest = sh.axleY * s - wheelReach();
       const p = b.GetWorldPoint({ x: 0, y: top }, new b2Vec2());
       const foot = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: p, angle: b.GetAngle(), linearVelocity: b.GetLinearVelocity(), userData: { car: true } });
-      foot.CreateFixture({ shape: new b2PolygonShape().SetAsBox(C.LEG_FOOT, 0.05), density: C.LEG_MASS / (C.LEG_FOOT * 0.2), friction: 0, filter: { groupIndex: CAR_GROUP } });
+      foot.CreateFixture({ shape: new b2PolygonShape().SetAsBox(C.LEG_FOOT, 0.05), density: C.LEG_MASS / (C.LEG_FOOT * 0.2), friction: 0, filter: CAR_FILTER });
       const jd = new b2PrismaticJointDef();
       jd.bodyA = b; jd.bodyB = foot;
       jd.localAnchorA.Set(0, top); jd.localAnchorB.Set(0, 0); jd.localAxisA.Set(0, -1);

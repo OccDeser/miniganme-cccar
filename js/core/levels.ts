@@ -1,480 +1,402 @@
-// 闯关关卡，按章节组织。
-// 每关是一串地形段：
+// 闯关关卡：四章，每章六关（#1、#7）。设计说明、每关的解法和陷阱见 docs/level-design.md，
+// 验证（每关的录制解法、陷阱车、常用车矩阵）是 npx tsx tools/verify.js，改了任何一关都要重跑。
+//
+// 地形段（x 从 0 开始一段接一段往右排）：
 //   { t: 'flat', len }                     平路
 //   { t: 'slope', len, rise }               坡（rise 为负是下坡）
 //   { t: 'hills', len, amp, n }             n 个起伏、高 amp 的山丘
 //   { t: 'steps', n, h, w }                 n 级台阶，每级高 h、宽 w
-//   { t: 'pit', w, d }                      宽 w、深 d 的坑
-//   { t: 'water', w, d, slope? }            宽 w、深 d 的水；slope 为河岸每深 1 米横向几米（默认 2.8）
-// 任何一段都可以加 rain: true（下雨）和 pickup: 'swap' | 'ball' | 'skill'（这段中间有个道具箱）。
-// 关卡字段：name 关名；tip 开局提示；start 默认的三个字（玩家开局前可以改）；items 开局带的道具；
-//   targetTime 两星时间；targetRain 三星需要接到的雨滴数；timeLimit 超时失败；teach 新手引导（'basics' 或 'items'）
+//   { t: 'pit', w, d, wall? }               宽 w、深 d 的坑；wall 坑壁的水平宽度（默认 0.25，0 是竖直的）
+//   { t: 'well', w, d }                     竖直的井（吊桥的水桶、埋在地下的水箱放在井里）
+//   { t: 'water', w, d, slope? }            宽 w、深 d 的水池；slope 河岸每深 1 米横向几米（默认 2.8，越小岸越陡）
+// 任何一段都可以加 rain: true（这段下雨）和 pickup（这段中间有个道具箱：'swap' 'ball' 或装置名 'jump' 等）。
+// 关卡字段：name 关名；tip 开局提示；teach 新手引导；start 默认的车（三个预设零件名，js/core/presets.ts）；
+//   items 开局带的道具（swap 重画、ball 球）；gadgets 开局带的装置（fly 喷射、dash 加力、jump 弹跳、float 气囊、steady 配重、grow 变大）；
+//   targetTime 两星时间；star3 第三颗星的要求（给玩家看的字），star3Rule 它的判定（types.ts Star3Rule，session 结算时算）；
+//   timeLimit 超时失败；props 机关（js/core/props.ts，x 是绝对位置，用 at() 从地形段算出来）。
 //
-// 设计时摸到的规律（npx tsx tools/probe.js 可以复查）：
-//   坑 宽2 深0.9 大多能过；宽2.5 深1.1 十字轮常卡住；宽3 深1.6 不用道具谁也过不去
-//   台阶 高0.5 几乎都能上；高0.9 一半；单级高1.3 以上要靠道具
-//   大山丘（起伏2.2）口日田凹回这类高车身会翻，一人王工这类扁车身稳
-//   深水（宽30 深2.6）口回田日当轮子划得最快；十字轮配封闭车身能浮，配一舟人沉底很慢
-//   接雨：山、凹、口、回这类上面开口的车身接得多；一、田、人几乎接不到（飞、水当车身也能接不少）
-//   道具：球持续 6 秒、约滚 40 米，两个要用球的坑要隔开 45 米以上；墙高 1.5 要变大或飞，球得贴着墙用
-//   第三、四章每关的解法记在 tools/verify.js 的 SOL 里，改了地形要重跑 npx tsx tools/verify.js
+// 摸出来的规律（真车：预设零件拼的车，tools/sim.js 复查）：
+//   坑 宽 2.2 深 1.5 几乎都过；宽 2.8 深 2 只有大圆轮、圆轮 + 轻车身、十字轮 + 横杆过得去；宽 3.4 谁也过不去（球能滚过 4 米）
+//   台阶 高 1.2：圆轮 + 横杆（太轻、车身低）和方轮上不去；高 1.4：十字、桨轮、大圆轮 + 船身上不去
+//   深水（深 3 以上）：只有桨轮、弯桨配封闭车身（会浮又会划）过得去；圆轮浮着但划不动，沉底的车爬不上对岸的坡
+//   浅水（深 0.6）：都过得去，圆轮、大圆轮车身不沾水，桨轮、齿轮溅得车身湿
+//   接雨：上面开口的车身（水槽、水桶、船身）接得到，30 米的雨区水槽接 40～50 滴（一滴 0.0456 千克）
 //
 // 导出的是关卡列表本身（数组，上面挂着 CHAPTERS），游戏层的 JS 直接 require 它当数组用，所以用 export =
-import type { Chapter, Level, Setup } from './types';
+import type { Chapter, Level, LevelSegment, Setup } from './types';
+import type { PropDef } from './props';
 
-const S = (): Setup => ({ front: '十', rear: '十', body: '一' });   // 默认的三个字，每关一份
+/** 默认的车：后轮 / 车身 / 前轮（只写两个就是前后轮一样） */
+const car = (spec: string): Setup => { const [rear, body, front] = spec.split('/'); return { rear, body, front: front || rear }; };
+
+const segLen = (s: LevelSegment) => s.t === 'flat' || s.t === 'slope' || s.t === 'hills' ? s.len : s.t === 'steps' ? s.n * s.w : s.w;
+/** 每段地形的起点 x */
+function at(segs: LevelSegment[]): number[] {
+  const xs: number[] = [];
+  let x = 0;
+  for (const s of segs) { xs.push(x); x += segLen(s); }
+  return xs;
+}
+/** 关卡：segments 和用起点算机关位置的函数一起给 */
+function L(def: Omit<Level, 'props'>, props?: (x: number[]) => PropDef[]): Level {
+  return props ? Object.assign(def, { props: props(at(def.segments)) }) : def;
+}
 
 const CHAPTERS: Chapter[] = [
   {
-    name: '第一章 · 字有形',
-    desc: '字的形状决定轮子和车身：坑、台阶、山丘、雨',
+    name: '第一章 · 基础测试',
+    desc: '轮子、车身、重量各管什么：坑、台阶、跷板、推箱、第一场雨',
     levels: [
-      {
-        name: '出发',
-        tip: '开局前写好三个字，就能上路',
+      L({
+        name: '起步',
+        tip: '车自己往前开，开到终点就过。三个零件用的墨越少，评价越高',
         teach: 'basics',
-        start: S(), items: {},
-        targetTime: 26, targetRain: 40, timeLimit: 40,
+        start: car('circle/box'), items: {},
+        targetTime: 17, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 40,
         segments: [
-          { t: 'flat', len: 14 },
-          { t: 'slope', len: 12, rise: 2 },
-          { t: 'flat', len: 10, rain: true },
-          { t: 'slope', len: 12, rise: -2, rain: true },
-          { t: 'steps', n: 2, h: 0.5, w: 3 },
+          { t: 'flat', len: 12 },
+          { t: 'hills', len: 16, amp: 0.5, n: 2 },
+          { t: 'flat', len: 6 },
+          { t: 'slope', len: 10, rise: 1.5 },
           { t: 'flat', len: 8 },
-          { t: 'hills', len: 12, amp: 0.6, n: 2 },
-          { t: 'flat', len: 12 },
-        ],
-      },
-      {
-        name: '过沟',
-        tip: '小坑小坎，开过去就是',
-        start: S(), items: {},
-        targetTime: 27, targetRain: 30, timeLimit: 45,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'pit', w: 2, d: 0.9 },
-          { t: 'flat', len: 8 },
-          { t: 'steps', n: 3, h: 0.6, w: 2.8 },
-          { t: 'flat', len: 6, rain: true },
-          { t: 'pit', w: 2, d: 0.9, rain: true },
-          { t: 'flat', len: 8 },
-          { t: 'hills', len: 14, amp: 1, n: 2 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '方圆',
-        tip: '坑变宽了，轮子的形状很要紧',
-        start: S(), items: {},
-        targetTime: 30, targetRain: 30, timeLimit: 55,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'pit', w: 2.3, d: 1 },
-          { t: 'flat', len: 6 },
-          { t: 'pit', w: 2.4, d: 0.9 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'slope', len: 10, rise: 2 },
-          { t: 'flat', len: 6 },
-          { t: 'pit', w: 2.4, d: 0.9 },
-          { t: 'flat', len: 6 },
-          { t: 'slope', len: 10, rise: -2 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '登阶',
-        tip: '台阶高了，车身太高会被卡住',
-        start: { front: '十', rear: '十', body: '田' }, items: {},
-        targetTime: 27, targetRain: 30, timeLimit: 45,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'steps', n: 3, h: 0.75, w: 2.8 },
-          { t: 'flat', len: 6 },
-          { t: 'pit', w: 2.2, d: 0.9 },
-          { t: 'flat', len: 6, rain: true },
-          { t: 'steps', n: 2, h: 0.9, w: 3 },
-          { t: 'flat', len: 8 },
-          { t: 'slope', len: 14, rise: -3.5 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '翻山',
-        tip: '头重脚轻的车身，爬山容易翻',
-        start: { front: '十', rear: '十', body: '口' }, items: {},
-        targetTime: 31, targetRain: 90, timeLimit: 45,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'hills', len: 20, amp: 2.2, n: 2 },
-          { t: 'flat', len: 6 },
-          { t: 'pit', w: 2.4, d: 0.9 },
-          { t: 'flat', len: 6, rain: true },
-          { t: 'hills', len: 16, amp: 1.6, n: 2, rain: true },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '听雨',
-        tip: '开口朝上的车身能接雨，水也会压车',
-        start: { front: '口', rear: '口', body: '凹' }, items: {},
-        targetTime: 28, targetRain: 90, timeLimit: 45,
-        segments: [
-          { t: 'flat', len: 10 },
-          { t: 'slope', len: 10, rise: 1.5, rain: true },
-          { t: 'flat', len: 14, rain: true },
-          { t: 'pit', w: 2.4, d: 1, rain: true },
-          { t: 'flat', len: 12, rain: true },
-          { t: 'hills', len: 14, amp: 0.8, n: 2, rain: true },
           { t: 'slope', len: 10, rise: -1.5 },
           { t: 'flat', len: 10 },
         ],
-      },
-    ],
-  },
-  {
-    name: '第二章 · 过河',
-    desc: '封闭的字浮得起来，笔画能划水',
-    levels: [
-      {
-        name: '涉水',
-        tip: '浅水里轮子也要会划水',
-        start: S(), items: {},
-        targetTime: 52, targetRain: 80, timeLimit: 85,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'water', w: 16, d: 1.4 },
-          { t: 'flat', len: 8 },
-          { t: 'water', w: 18, d: 1.5, rain: true },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '浮起',
-        tip: '水深了，能兜住空气的字浮得起来',
-        start: S(), items: {},
-        targetTime: 50, targetRain: 90, timeLimit: 120,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'water', w: 28, d: 2.6 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'water', w: 24, d: 2.6, rain: true },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '划桨',
-        tip: '河更长了，浮起来还得划得快',
-        start: S(), items: {},
-        targetTime: 60, targetRain: 40, timeLimit: 95,
-        segments: [
-          { t: 'flat', len: 10 },
-          { t: 'water', w: 32, d: 2.6 },
-          { t: 'flat', len: 6 },
-          { t: 'hills', len: 14, amp: 1.2, n: 2, rain: true },
-          { t: 'water', w: 30, d: 2.6, rain: true },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '一叶舟',
-        tip: '舟、船这类字带浮舟技能',
-        start: { front: '十', rear: '十', body: '舟' }, items: { skill: 1 },
-        targetTime: 44, targetRain: 40, timeLimit: 90,
-        segments: [
-          { t: 'flat', len: 12 },
-          { t: 'water', w: 26, d: 2.6 },
-          { t: 'flat', len: 8, pickup: 'skill', rain: true },
-          { t: 'water', w: 26, d: 2.6, rain: true },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '雨渡',
-        tip: '接了雨的车更重，还浮得起来吗',
-        start: S(), items: {},
-        targetTime: 58, targetRain: 130, timeLimit: 140,
-        segments: [
-          { t: 'flat', len: 10, rain: true },
-          { t: 'slope', len: 8, rise: 1, rain: true },
-          { t: 'flat', len: 10, rain: true },
-          { t: 'water', w: 24, d: 2.4, rain: true },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'pit', w: 2.3, d: 0.9 },
-          { t: 'flat', len: 6 },
-          { t: 'water', w: 22, d: 2.4, rain: true },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '大江',
-        tip: '几道河夹着山，带什么字要想清楚',
-        start: S(), items: { skill: 1 },
-        targetTime: 82, targetRain: 90, timeLimit: 160,
-        segments: [
-          { t: 'flat', len: 10 },
-          { t: 'water', w: 26, d: 2.6 },
-          { t: 'flat', len: 6 },
-          { t: 'hills', len: 18, amp: 1.5, n: 2 },
-          { t: 'flat', len: 6, rain: true },
-          { t: 'water', w: 28, d: 2.6, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'steps', n: 2, h: 0.5, w: 3 },
-          { t: 'flat', len: 6 },
-          { t: 'water', w: 22, d: 2.4 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-    ],
-  },
-  {
-    name: '第三章 · 道具',
-    desc: '深坑、高墙：换字、球、技能',
-    levels: [
-      {
-        name: '移花接木',
-        tip: '路上随时能换字：点「换字」，写一个',
+      }),
+      L({
+        name: '过坑',
+        tip: '第二个坑宽 3 米：只有大轮子跨得过去。跨不过就在坑前用球，球能滚过 4 米宽的坑',
         teach: 'items',
-        start: S(), items: { swap: 1 },
-        targetTime: 52, targetRain: 15, timeLimit: 80,
+        start: car('circle/box'), items: { ball: 1 },
+        targetTime: 11, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 40,
         segments: [
           { t: 'flat', len: 12 },
-          { t: 'water', w: 32, d: 2.6 },
-          { t: 'flat', len: 8 },
-          { t: 'hills', len: 20, amp: 2.2, n: 2 },
-          { t: 'flat', len: 6, rain: true },
-          { t: 'steps', n: 2, h: 1, w: 3 },
-          { t: 'flat', len: 10 },
+          { t: 'pit', w: 2.2, d: 1.5 },
+          { t: 'flat', len: 12 },
+          { t: 'pit', w: 3, d: 2 },
+          { t: 'flat', len: 16 },
         ],
-      },
-      {
-        name: '坂上走丸',
-        tip: '深坑掉下去就爬不出来',
-        start: S(), items: { ball: 1 },
-        targetTime: 28, targetRain: 60, timeLimit: 45,
+      }),
+      L({
+        name: '台阶',
+        tip: '一级 1.6 米的高台。轮子够大才搭得上台边，很轻的车也扒得上去；上不去就在台前用球',
+        start: car('circle/box'), items: { ball: 1 },
+        targetTime: 20, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 45,
         segments: [
           { t: 'flat', len: 12 },
-          { t: 'pit', w: 3, d: 1.6 },
-          { t: 'flat', len: 10 },
-          { t: 'hills', len: 14, amp: 1, n: 2 },
-          { t: 'flat', len: 10, rain: true },
-          { t: 'slope', len: 10, rise: 2, rain: true },
-          { t: 'flat', len: 10, rain: true },
-          { t: 'hills', len: 12, amp: 0.8, n: 2, rain: true },
-          { t: 'flat', len: 8, pickup: 'ball' },
-          { t: 'pit', w: 3.4, d: 1.8 },
-          { t: 'flat', len: 8 },
-          { t: 'steps', n: 2, h: 0.5, w: 3 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '一跃',
-        tip: '跳、跃、蹦这类字会弹跳',
-        start: S(), items: { swap: 1, skill: 1 },
-        targetTime: 29, targetRain: 60, timeLimit: 45,
-        segments: [
+          { t: 'steps', n: 1, h: 1.6, w: 6 },
           { t: 'flat', len: 14 },
-          { t: 'pit', w: 3, d: 1.6 },
-          { t: 'flat', len: 10 },
-          { t: 'steps', n: 2, h: 0.7, w: 3 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'hills', len: 16, amp: 1, n: 2, rain: true },
-          { t: 'flat', len: 10, rain: true },
-          { t: 'slope', len: 10, rise: 2 },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'pit', w: 3.2, d: 1.7 },
-          { t: 'flat', len: 12 },
         ],
-      },
-      {
-        name: '飞渡',
-        tip: '沟太宽，跳不过去就飞',
-        start: S(), items: { swap: 1, skill: 1 },
-        targetTime: 44, targetRain: 100, timeLimit: 80,
+      }),
+      L({
+        name: '跷板',
+        tip: '跷板压下去就是桥。哪辆车都过得去，比的是谁用墨最省',
+        start: car('circle/box'), items: {},
+        targetTime: 13, star3: '墨 ≤ 11 米', star3Rule: { ink: 11 }, timeLimit: 40,
         segments: [
-          { t: 'flat', len: 14 },
-          { t: 'pit', w: 5, d: 2 },
-          { t: 'flat', len: 10, pickup: 'skill', rain: true },
-          { t: 'water', w: 30, d: 2.6, rain: true },
+          { t: 'flat', len: 10 },
+          { t: 'pit', w: 7, d: 2 },
           { t: 'flat', len: 8 },
-          { t: 'pit', w: 5.5, d: 2 },
-          { t: 'flat', len: 12 },
-        ],
-      },
-      {
-        name: '登高',
-        tip: '墙比车还高，想想什么字能变大',
-        start: S(), items: { swap: 1, skill: 1 },
-        targetTime: 35, targetRain: 50, timeLimit: 55,
-        segments: [
+          { t: 'pit', w: 7, d: 2.4 },
           { t: 'flat', len: 14 },
-          { t: 'steps', n: 1, h: 1.5, w: 5 },
-          { t: 'flat', len: 10 },
-          { t: 'slope', len: 10, rise: 2, rain: true },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'hills', len: 14, amp: 1.2, n: 2, rain: true },
-          { t: 'flat', len: 10, pickup: 'skill' },
-          { t: 'steps', n: 2, h: 1.3, w: 4 },
-          { t: 'flat', len: 8 },
-          { t: 'slope', len: 10, rise: -2.6 },
-          { t: 'flat', len: 10 },
         ],
-      },
-      {
-        name: '八仙过海',
-        tip: '三样道具都有，留给最难的地方',
-        start: S(), items: { swap: 1, ball: 1, skill: 1 },
-        targetTime: 32, targetRain: 40, timeLimit: 50,
+      }, x => [
+        { type: 'seesaw', x: x[1] + 3.5, y: 2.9, len: 7.6 },
+        { type: 'seesaw', x: x[3] + 3.5, y: 3.3, len: 7.6 },
+      ]),
+      L({
+        name: '推箱',
+        tip: '铁箱把路堵住了，推进前面的坑里就是桥。车太轻推不动，带角的轮子推起来打滑',
+        start: car('circle/box'), items: {},
+        targetTime: 20, star3: '墨 ≤ 17 米', star3Rule: { ink: 17 }, timeLimit: 45,
         segments: [
-          { t: 'flat', len: 12 },
-          { t: 'pit', w: 3.2, d: 1.7 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'water', w: 28, d: 2.6, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'steps', n: 1, h: 1.5, w: 4 },
-          { t: 'flat', len: 6 },
-          { t: 'hills', len: 16, amp: 1.6, n: 2, rain: true },
-          { t: 'flat', len: 6, pickup: 'ball' },
-          { t: 'pit', w: 4, d: 2 },
+          { t: 'flat', len: 17 },
+          { t: 'pit', w: 3, d: 1.8 },
+          { t: 'flat', len: 20 },
+        ],
+      }, () => [
+        { type: 'crate', x: 13, w: 1.6, h: 1.8, material: 'steel', density: 1.4, friction: 0.3 },
+      ]),
+      L({
+        name: '初雨',
+        tip: '前面是喷淋区。车身开口朝上就能接水，带着水到终点',
+        start: car('circle/box'), items: {},
+        targetTime: 12, star3: '带 30 滴水到终点', star3Rule: { water: 30 }, timeLimit: 40,
+        segments: [
+          { t: 'flat', len: 10 },
+          { t: 'flat', len: 24, rain: true },
+          { t: 'hills', len: 14, amp: 0.4, n: 2, rain: true },
           { t: 'flat', len: 12 },
         ],
-      },
+      }),
     ],
   },
   {
-    name: '第四章 · 风雨兼程',
-    desc: '什么地形都有，想好带什么字，道具留给最难的地方',
+    name: '第二章 · 涉水测试',
+    desc: '浮还是沉、划不划得动：浅滩、深水、拦网、浮桥、雨里过河',
     levels: [
-      {
-        name: '山雨',
-        tip: '雨下在山上，接雨还是翻山',
-        start: S(), items: { swap: 1, skill: 1 },
-        targetTime: 39, targetRain: 110, timeLimit: 60,
-        segments: [
-          { t: 'flat', len: 10, rain: true },
-          { t: 'hills', len: 20, amp: 1.8, n: 2, rain: true },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'pit', w: 3, d: 1.6, rain: true },
-          { t: 'flat', len: 10, rain: true },
-          { t: 'steps', n: 3, h: 0.8, w: 2.8, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill', rain: true },
-          { t: 'hills', len: 14, amp: 1.2, n: 2, rain: true },
-          { t: 'flat', len: 6 },
-          { t: 'pit', w: 3.2, d: 1.7 },
-          { t: 'flat', len: 8 },
-          { t: 'slope', len: 14, rise: -3 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '水陆',
-        tip: '水里浮，岸上爬，一辆车两样本事',
-        start: S(), items: { swap: 1, ball: 1 },
-        targetTime: 65, targetRain: 85, timeLimit: 120,
-        segments: [
-          { t: 'flat', len: 10 },
-          { t: 'water', w: 30, d: 2.6, rain: true },
-          { t: 'flat', len: 6 },
-          { t: 'steps', n: 3, h: 0.75, w: 3 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'water', w: 28, d: 2.6, rain: true },
-          { t: 'flat', len: 6, pickup: 'ball' },
-          { t: 'pit', w: 3.2, d: 1.7 },
-          { t: 'flat', len: 8 },
-          { t: 'hills', len: 16, amp: 1.8, n: 2 },
-          { t: 'flat', len: 10 },
-        ],
-      },
-      {
-        name: '断崖',
-        tip: '一道道深沟，技能要省着用',
-        start: S(), items: { swap: 1, skill: 1 },
-        targetTime: 24, targetRain: 40, timeLimit: 40,
+      L({
+        name: '浅滩',
+        tip: '两段浅水。车身泡进水里就算湿了：轮子大、溅水少的车能干着过去',
+        start: car('paddle/box'), items: {},
+        targetTime: 13, star3: '车身不沾水', star3Rule: { dry: true }, timeLimit: 45,
         segments: [
           { t: 'flat', len: 12 },
-          { t: 'pit', w: 3.2, d: 1.7 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'hills', len: 12, amp: 1, n: 2, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill', rain: true },
-          { t: 'pit', w: 3.5, d: 1.8, rain: true },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'steps', n: 2, h: 0.8, w: 3 },
+          { t: 'water', w: 8, d: 0.6 },
           { t: 'flat', len: 8 },
-          { t: 'slope', len: 10, rise: 2 },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'pit', w: 4, d: 2 },
-          { t: 'flat', len: 8 },
-          { t: 'slope', len: 10, rise: -2 },
-          { t: 'flat', len: 10 },
+          { t: 'water', w: 9, d: 0.6 },
+          { t: 'flat', len: 12 },
         ],
-      },
-      {
-        name: '急流',
-        tip: '河一道接一道，岸边还有高坎',
-        start: S(), items: { swap: 1, skill: 1 },
-        targetTime: 91, targetRain: 140, timeLimit: 180,
+      }),
+      L({
+        name: '深水',
+        tip: '水深 3 米多。要浮得起来（封闭的车身），还要划得动（桨轮）；沉下去的车爬不上对岸。圆轮划不动水，可以重画一个轮子',
+        start: car('circle/box'), items: { swap: 1 },
+        targetTime: 42, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 70,
+        segments: [
+          { t: 'flat', len: 12 },
+          { t: 'water', w: 18, d: 3.2, slope: 2 },
+          { t: 'flat', len: 14 },
+        ],
+      }),
+      L({
+        name: '拦网',
+        tip: '浮在水面上的车会被拦网挡住，得沉到水底从网下面钻过去——网下面只剩一米多高',
+        start: car('paddle/hull'), items: {},
+        targetTime: 18, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 60,
+        segments: [
+          { t: 'flat', len: 12 },
+          { t: 'water', w: 16, d: 2.5, slope: 3 },
+          { t: 'flat', len: 14 },
+        ],
+      }, x => [
+        { type: 'boom', x: x[1] + 8, skirt: 0.3 },
+      ]),
+      L({
+        name: '浮桥',
+        tip: '浮桥只托得住轻车。太重的车把浮箱压进水里，自己也掉下去',
+        start: car('big/boat'), items: {},
+        targetTime: 10, star3: '车身不沾水', star3Rule: { dry: true }, timeLimit: 45,
+        segments: [
+          { t: 'flat', len: 12 },
+          { t: 'water', w: 14, d: 3, slope: 0.8 },
+          { t: 'flat', len: 14 },
+        ],
+      }, x => [
+        { type: 'pontoon', x: x[1], span: 14, thick: 0.1 },
+      ]),
+      L({
+        name: '雨渡',
+        tip: '先淋雨，再过深水。开口的车身接满了水就浮不起来',
+        start: car('paddle/cup'), gadgets: { float: 1 },
+        targetTime: 46, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 75,
+        segments: [
+          { t: 'flat', len: 8 },
+          { t: 'flat', len: 20, rain: true },
+          { t: 'flat', len: 4 },
+          { t: 'water', w: 18, d: 3.2, slope: 2 },
+          { t: 'flat', len: 14 },
+        ],
+      }),
+      L({
+        name: '喷射',
+        tip: '船身浮得很好，可圆轮在水里划不动。喷射装置往后喷水，靠反冲往前推',
+        start: car('big/boat'), gadgets: { fly: 2 },
+        targetTime: 37, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 70,
+        segments: [
+          { t: 'flat', len: 12 },
+          { t: 'water', w: 16, d: 3, slope: 2 },
+          { t: 'flat', len: 14 },
+        ],
+      }),
+    ],
+  },
+  {
+    name: '第三章 · 障碍测试',
+    desc: '机关只认物理：称重闸门、限重木桥、水炮、弹簧板、摆锤、升降台',
+    levels: [
+      L({
+        name: '称重',
+        tip: '闸门要 5.4 千克才开，比哪辆预设的空车都重。雨水也算重量',
+        start: car('circle/box'), gadgets: { steady: 1 },
+        targetTime: 23, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 50,
+        segments: [
+          { t: 'flat', len: 8 },
+          { t: 'flat', len: 50, rain: true },
+          { t: 'flat', len: 26 },
+        ],
+      }, x => [
+        { type: 'weighbridge', x: x[2] + 6, need: 5.4 },
+      ]),
+      L({
+        name: '断桥',
+        tip: '木板桥限重 3.5 千克，开得越猛、颠得越狠，桥越容易断',
+        start: car('circle/box'), items: {},
+        targetTime: 12, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 40,
+        segments: [
+          { t: 'flat', len: 14 },
+          { t: 'pit', w: 5, d: 4, wall: 0 },
+          { t: 'flat', len: 10 },
+          { t: 'pit', w: 5, d: 4, wall: 0 },
+          { t: 'flat', len: 14 },
+        ],
+      }, x => [
+        { type: 'plankbridge', x: x[1], span: 5, limit: 3.5 },
+        { type: 'plankbridge', x: x[3], span: 5, limit: 3.5 },
+      ]),
+      L({
+        name: '水炮',
+        tip: '水炮迎面喷过来，身后是刚跨过的坑。顶不住水柱的车会被推回坑里：要冲得快、压得住',
+        start: car('paddle/box'), items: {},
+        targetTime: 14, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 45,
+        segments: [
+          { t: 'flat', len: 12 },
+          { t: 'pit', w: 2.2, d: 1.6 },
+          { t: 'flat', len: 30 },
+        ],
+      }, x => [
+        { type: 'cannon', x: x[2] + 15.8, y: 2.6, angle: 3.26 },
+      ]),
+      L({
+        name: '弹射',
+        tip: '弹簧板要两个轮子一起压上去才弹。坑宽 6 米：太轻飞过头，太重飞不远',
+        start: car('star/slab'), items: {},
+        targetTime: 10, star3: '墨 ≤ 14 米', star3Rule: { ink: 14 }, timeLimit: 40,
+        segments: [
+          { t: 'flat', len: 15 },
+          { t: 'pit', w: 6, d: 3, wall: 0 },
+          { t: 'flat', len: 20 },
+        ],
+      }, x => [
+        { type: 'springpad', x: x[1] - 2.5 },
+      ]),
+      L({
+        name: '摆锤',
+        tip: '摆锤来回扫，路中间还有口井。被撞一下会退回去，躲开它看车速',
+        start: car('circle/box'), gadgets: { dash: 1 },
+        targetTime: 11, star3: '没被摆锤撞到', star3Rule: { noHit: true }, timeLimit: 40,
+        segments: [
+          { t: 'flat', len: 14 },
+          { t: 'well', w: 1.4, d: 3 },
+          { t: 'flat', len: 30 },
+        ],
+      }, x => [
+        { type: 'pendulum', x: x[2] + 3.1 },
+      ]),
+      L({
+        name: '升降',
+        tip: '2.6 米的高台只能坐升降台上去。车顶着墙等，台子会把车托上去',
+        start: car('paddle/box'), gadgets: { jump: 1 },
+        targetTime: 12, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 45,
+        segments: [
+          { t: 'flat', len: 16 },
+          { t: 'steps', n: 1, h: 2.6, w: 22 },
+        ],
+      }, x => [
+        { type: 'elevator', x: x[1] - 1.65 },
+      ]),
+    ],
+  },
+  {
+    name: '第四章 · 全天候测试',
+    desc: '把前面的都连起来：先重后轻、雨里爬坡、送水、吊桥、先沉后浮',
+    levels: [
+      L({
+        name: '先重后轻',
+        tip: '称重闸门要 5.4 千克，过了闸门是限重 3.5 千克的木板桥。配重块只挂 5 秒',
+        start: car('circle/cup'), gadgets: { steady: 1 },
+        targetTime: 20, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 50,
+        segments: [
+          { t: 'flat', len: 8 },
+          { t: 'flat', len: 20, rain: true },
+          { t: 'flat', len: 20 },
+          { t: 'flat', len: 4 },
+          { t: 'pit', w: 5, d: 4, wall: 0 },
+          { t: 'flat', len: 14 },
+        ],
+      }, x => [
+        { type: 'weighbridge', x: x[2] + 4, need: 5.4 },
+        { type: 'plankbridge', x: x[4], span: 5, limit: 3.5 },
+      ]),
+      L({
+        name: '雨坡',
+        tip: '雨后是一段 35° 的陡坡。车一仰，浅的车身里的水就往后泼出去',
+        start: car('circle/cup'), items: {},
+        targetTime: 18, star3: '带 26 滴水到终点', star3Rule: { water: 26 }, timeLimit: 50,
+        segments: [
+          { t: 'flat', len: 8 },
+          { t: 'flat', len: 26, rain: true },
+          { t: 'slope', len: 10, rise: 7 },
+          { t: 'flat', len: 14 },
+        ],
+      }),
+      L({
+        name: '雨后弹射',
+        tip: '先过喷淋区，再上弹簧板飞过 6 米的坑。车里装着水，飞出去就不是原来那辆车了',
+        start: car('circle/cup'), items: { swap: 1 },
+        targetTime: 16, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 50,
+        segments: [
+          { t: 'flat', len: 8 },
+          { t: 'flat', len: 24, rain: true },
+          { t: 'flat', len: 12 },
+          { t: 'pit', w: 6, d: 3, wall: 0 },
+          { t: 'flat', len: 16 },
+        ],
+      }, x => [
+        { type: 'springpad', x: x[3] - 2.5 },
+      ]),
+      L({
+        name: '吊桥',
+        tip: '吊桥收着。雨落进格栅下的水桶，桶够重桥才放下来——冲得太快就掉进河里',
+        start: car('circle/box'), items: {},
+        targetTime: 20, star3: '墨 ≤ 20 米', star3Rule: { ink: 20 }, timeLimit: 60,
         segments: [
           { t: 'flat', len: 10 },
-          { t: 'water', w: 30, d: 2.6, rain: true },
+          { t: 'flat', len: 12 },
+          { t: 'well', w: 3.2, d: 3.8, rain: true },
+          { t: 'flat', len: 4, rain: true },
+          { t: 'hills', len: 16, amp: 0.6, n: 2 },
+          { t: 'pit', w: 6, d: 5, wall: 0 },
+          { t: 'flat', len: 14 },
+        ],
+      }, x => [
+        { type: 'drawbridge', x: x[5], bucketX: x[2] + 1.6 - x[5], bucket: [2.6, 1.2], need: 0.9 },
+      ]),
+      L({
+        name: '雨中拦网',
+        tip: '雨水能让车沉下去，可车身一高就钻不过拦网。到终点时车里还要剩点水',
+        start: car('small/cup'), items: { swap: 1 },
+        targetTime: 23, star3: '带 8 滴水到终点', star3Rule: { water: 8 }, timeLimit: 60,
+        segments: [
           { t: 'flat', len: 8 },
-          { t: 'steps', n: 1, h: 1.4, w: 4 },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'water', w: 28, d: 2.6, rain: true },
+          { t: 'flat', len: 24, rain: true },
           { t: 'flat', len: 6 },
-          { t: 'hills', len: 14, amp: 1, n: 2, rain: true },
-          { t: 'flat', len: 6 },
-          { t: 'water', w: 22, d: 2.4 },
-          { t: 'flat', len: 10 },
+          { t: 'water', w: 16, d: 2.5, slope: 3 },
+          { t: 'flat', len: 14 },
         ],
-      },
-      {
-        name: '登峰',
-        tip: '一路往上，越来越陡',
-        start: S(), items: { swap: 1, ball: 1, skill: 1 },
-        targetTime: 51, targetRain: 50, timeLimit: 80,
+      }, x => [
+        { type: 'boom', x: x[3] + 8, skirt: 0.3 },
+      ]),
+      L({
+        name: '全天候',
+        tip: '拦网、限重桥、宽坑、最后一场雨。到终点时车里要有水',
+        start: car('paddle/hull'), items: { swap: 1, ball: 1 },
+        targetTime: 34, star3: '带 20 滴水到终点', star3Rule: { water: 20 }, timeLimit: 100,
         segments: [
+          { t: 'flat', len: 12 },
+          { t: 'water', w: 16, d: 2.5, slope: 3 },
           { t: 'flat', len: 10 },
-          { t: 'steps', n: 3, h: 0.8, w: 2.8 },
-          { t: 'slope', len: 12, rise: 3 },
-          { t: 'flat', len: 6, rain: true },
-          { t: 'hills', len: 18, amp: 1.8, n: 2, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill', rain: true },
-          { t: 'steps', n: 1, h: 1.5, w: 5 },
+          { t: 'pit', w: 5, d: 4, wall: 0 },
+          { t: 'flat', len: 12 },
+          { t: 'pit', w: 3, d: 2 },
           { t: 'flat', len: 6 },
-          { t: 'slope', len: 10, rise: 3.5 },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'steps', n: 2, h: 1.3, w: 4 },
-          { t: 'flat', len: 6 },
-          { t: 'slope', len: 20, rise: -7 },
+          { t: 'flat', len: 24, rain: true },
           { t: 'flat', len: 10 },
         ],
-      },
-      {
-        name: '风雨兼程',
-        tip: '山、水、坑、墙都有，最后一程',
-        start: S(), items: { swap: 1, ball: 1, skill: 1 },
-        targetTime: 71, targetRain: 130, timeLimit: 115,
-        segments: [
-          { t: 'flat', len: 10 },
-          { t: 'slope', len: 10, rise: 2 },
-          { t: 'pit', w: 3.2, d: 1.7 },
-          { t: 'flat', len: 8, rain: true },
-          { t: 'slope', len: 10, rise: -2, rain: true },
-          { t: 'water', w: 28, d: 2.6, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'steps', n: 1, h: 1.5, w: 5 },
-          { t: 'flat', len: 6 },
-          { t: 'hills', len: 16, amp: 1.6, n: 2, rain: true },
-          { t: 'flat', len: 8, pickup: 'ball', rain: true },
-          { t: 'pit', w: 4, d: 2 },
-          { t: 'flat', len: 6 },
-          { t: 'water', w: 26, d: 2.6, rain: true },
-          { t: 'flat', len: 8, pickup: 'skill' },
-          { t: 'steps', n: 2, h: 1.3, w: 4 },
-          { t: 'flat', len: 10 },
-        ],
-      },
+      }, x => [
+        { type: 'boom', x: x[1] + 8, skirt: 0.3 },
+        { type: 'plankbridge', x: x[3], span: 5, limit: 3.5 },
+      ]),
     ],
   },
 ];

@@ -1,7 +1,11 @@
-// 无尽模式和每日挑战：按种子随机拼地形，越往后越难；每隔几段放一个道具箱。
+// 无尽模式和每日挑战：按种子随机拼地形和机关，越往后越难；每隔几段放一个道具箱。
 // 每日挑战的种子是日期，同一天所有人跑的是同一条路。
+// 用的是闯关里摸清楚了的那些块（尺寸取默认车 circle/box 实测过得去的范围，tools/verify.js 最后扫几个种子）：
+//   坑（宽 ≤ 2.4）、台阶（高 ≤ 0.9）、坡、山丘、浅水（深 ≤ 1）、跷板（跨 6～7 米的坑）、宽限重的木板桥、摆锤、弱水炮、雨。
+// 深水、拦网、称重闸门、弹簧板、吊桥这些“挑车”的机关不放：无尽模式开局的车不能换，放了就是死路。
 import { mulberry32 } from './rng';
 import type { FlatSeg, Level, LevelSegment } from './types';
+import type { PropDef } from './props';
 
 const LENGTH = 3000;   // 生成这么长；正常玩不到头
 
@@ -12,48 +16,60 @@ function segLen(s: LevelSegment): number {
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
+const PICKUPS = ['ball', 'swap', 'jump', 'dash', 'float', 'grow'] as const;
 
 function makeCourse(seed: number, name: string): Level {
   const rnd = mulberry32(seed);
   const segs: LevelSegment[] = [{ t: 'flat', len: 16 }];
-  let dist = 16, obstacles = 0, lastType = '';
-  while (dist < LENGTH) {
-    const d = Math.min(1, dist / 1200);   // 难度 0–1，1200 米后封顶
-    let s!: LevelSegment, r = rnd();
-    // 同一种地形不连着出现
-    for (let tries = 0; tries < 3; tries++) {
-      if (r < 0.17) s = { t: 'slope', len: r1(10 + rnd() * 8), rise: r1((rnd() < 0.55 ? 1 : -1) * (1.5 + d * 3.5)) };
-      else if (r < 0.34) s = { t: 'hills', len: r1(14 + rnd() * 10), amp: r1(0.6 + d * 1.7), n: 1 + Math.floor(rnd() * 3) };
-      else if (r < 0.52) s = { t: 'pit', w: r1(1.8 + d * 1.6 + rnd() * 0.4), d: r1(0.8 + d * 0.9) };
-      else if (r < 0.68) s = { t: 'steps', n: 2 + Math.floor(rnd() * 3), h: r1(0.4 + d * 0.55), w: r1(2.6 + rnd()) };
-      else if (r < 0.86) s = { t: 'water', w: r1(12 + d * 12 + rnd() * 6), d: r1(1.8 + d * 0.8) };
-      else s = { t: 'hills', len: r1(10 + rnd() * 6), amp: r1(0.3 + d * 0.5), n: 3 + Math.floor(rnd() * 3) };
-      if (s.t !== lastType) break;
-      r = rnd();
+  const props: PropDef[] = [];
+  let x = 16, obstacles = 0, last = '';
+  while (x < LENGTH) {
+    const d = Math.min(1, x / 1200);   // 难度 0–1，1200 米后封顶
+    const add = (s: LevelSegment) => { segs.push(s); x += segLen(s); };
+    let kind = '';
+    for (let tries = 0; tries < 4 && (!kind || kind === last); tries++) {
+      const r = rnd();
+      kind = r < 0.13 ? 'slope' : r < 0.26 ? 'hills' : r < 0.42 ? 'pit' : r < 0.55 ? 'steps' : r < 0.67 ? 'ford'
+        : r < 0.75 ? 'seesaw' : r < 0.83 ? 'plank' : r < 0.91 ? 'pendulum' : 'cannon';
     }
-    lastType = s.t;
-    if (rnd() < 0.3 + d * 0.25) s.rain = true;
-    segs.push(s);
-    dist += segLen(s);
+    last = kind;
+    const rain = rnd() < 0.2 + d * 0.25;
+    if (kind === 'slope') add({ t: 'slope', len: r1(10 + rnd() * 8), rise: r1((rnd() < 0.55 ? 1 : -1) * (1 + d * 2.5)), rain });
+    else if (kind === 'hills') add({ t: 'hills', len: r1(14 + rnd() * 10), amp: r1(0.3 + d * 0.7), n: 1 + Math.floor(rnd() * 3), rain });
+    else if (kind === 'pit') add({ t: 'pit', w: r1(1.6 + d * 0.6 + rnd() * 0.2), d: r1(1 + d * 0.6) });
+    else if (kind === 'steps') add({ t: 'steps', n: 1 + Math.floor(rnd() * 3), h: r1(0.4 + d * 0.5), w: r1(3 + rnd()) });
+    else if (kind === 'ford') add({ t: 'water', w: r1(8 + rnd() * 6), d: r1(0.6 + d * 0.4), rain });
+    else if (kind === 'seesaw') {
+      const w = r1(6 + rnd()), dd = 2;
+      props.push({ type: 'seesaw', x: x + w / 2, y: dd + 0.9, len: w + 0.6 });
+      add({ t: 'pit', w, d: dd });
+    } else if (kind === 'plank') {
+      props.push({ type: 'plankbridge', x, span: 5, limit: 6 });   // 限重 6：预设的车都过得去，画得特别重的车会压断
+      add({ t: 'pit', w: 5, d: 3, wall: 0 });
+    } else if (kind === 'pendulum') {
+      props.push({ type: 'pendulum', x: x + 8 });
+      add({ t: 'flat', len: 16, rain });
+    } else {
+      props.push({ type: 'cannon', x: x + 16, y: 2.6, angle: 3.26, rate: 20 });
+      add({ t: 'flat', len: 18, rain });
+    }
     obstacles++;
     // 地形之间留一段平路，越往后越短；每三段放一个道具箱
-    const flat: FlatSeg = { t: 'flat', len: r1(4 + (1 - d) * 6 + rnd() * 4) };
-    if (s.rain && rnd() < 0.5) flat.rain = true;
+    const flat: FlatSeg = { t: 'flat', len: r1(5 + (1 - d) * 6 + rnd() * 4) };
+    if (rain && rnd() < 0.5) flat.rain = true;
     if (obstacles % 3 === 0) {
-      const q = rnd();
-      flat.pickup = q < 0.36 ? 'swap' : q < 0.66 ? 'ball' : 'skill';
+      flat.pickup = PICKUPS[Math.floor(rnd() * PICKUPS.length)];
       flat.len = Math.max(flat.len, 6);
     }
-    segs.push(flat);
-    dist += flat.len;
+    add(flat);
   }
   return {
     name, endless: true,
     tip: '能跑多远跑多远：卡住 10 秒就结束',
-    start: { front: '十', rear: '十', body: '口' },
-    items: { swap: 1, ball: 1, skill: 1 },
-    targetTime: 0, targetRain: 0, timeLimit: Infinity,
-    segments: segs,
+    start: { rear: 'circle', body: 'box', front: 'circle' },
+    items: { swap: 1, ball: 1 },
+    targetTime: 0, timeLimit: Infinity,
+    segments: segs, props,
   };
 }
 
