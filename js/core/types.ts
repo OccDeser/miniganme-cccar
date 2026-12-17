@@ -1,9 +1,8 @@
 // 核心数据的类型。这里只有类型，没有运行时代码（用 import type 引入，打包后不留东西）。
 // 单位：米、秒、千克；局部坐标 y 向上。
-import type { Body, RevoluteJoint } from 'planck';
+import type { b2Body, b2WheelJoint } from '@box2d/core';
+import type { BodyView } from './body-view';
 import type { createPhysics } from './physics';
-import type { createRain } from './rain';
-import type { Hold, HoldBin, WaterInfo } from './water';
 
 // ---------------------------------------------------------------- 几何
 
@@ -33,7 +32,7 @@ export type CellKind = 0 | 1 | 2 | 3;
 
 /** 非空的格子（轮子不含凹槽格），x、y 是格子中心（局部坐标） */
 export interface Cells { x: Float32Array; y: Float32Array; kind: Uint8Array; n: number }
-/** 整张网格：雨滴查格子、water.ts 算各个倾角下的凹槽。kind 按 j * nx + i 存 */
+/** 整张网格：数车里的水（粒子在不在凹槽格里）。kind 按 j * nx + i 存 */
 export interface Grid { x0: number; y0: number; nx: number; ny: number; kind: Uint8Array }
 
 /** 一个字或一笔画变成的物理形状（shape.ts 的 finish() 造出来） */
@@ -49,8 +48,8 @@ export interface Shape {
   grid: Grid;
   cell: number;               // 格子边长
   cavity: number[];           // 车身端正时的凹槽格序号（cells 里的序号，低到高）
-  cavityArea: number;         // 车身端正时的凹槽面积（粗算；准确的容量用 water.capacity）
-  strokeArea: number;         // 墨的面积
+  cavityArea: number;         // 车身端正时的凹槽面积（能盛多少水）
+  strokeArea: number;         // 墨盖住的面积（重叠只算一次）
   inkLength: number;          // 笔画总长
   mass: number;               // 零件的质量（千克）
   reach: number;              // 离局部原点（轮子是轮轴）最远的距离，含笔画半宽
@@ -61,9 +60,6 @@ export interface Shape {
   id?: string;                // 缓存键
   points?: Pt[];              // 处理过的点列
   closed?: boolean;           // 首尾接上了（里面是密封气舱）
-  // water.ts 懒算以后挂在形状上的数据
-  water?: WaterInfo;
-  holdBins?: HoldBin[];
 }
 
 // ---------------------------------------------------------------- 车
@@ -72,14 +68,13 @@ export interface Shape {
 export interface Part {
   role: ShapeRole;
   shape: Shape;
-  body: Body;
-  scale: number;              // 现在碰撞体按多大比例装的
-  grow: number;               // 新换上的字从小长大：0–1
-  mul: number;                // 变大技能的倍数，逐步趋向 mulTarget
+  b: b2Body;                  // 刚体
+  body: BodyView;             // 刚体的只读视图（画面层按旧接口读位置、角度）
+  scale: number;              // 现在夹具按多大比例装的
+  grow: number;               // 新换上的零件从小长大：0–1
+  mul: number;                // 变大装置的倍数，逐步趋向 mulTarget
   mulTarget: number;
-  joint: RevoluteJoint | null;
-  mudJ?: number;              // 本步压在泥上的冲量（post-solve 累计）
-  mudLoad?: number;           // 压在泥上的力（平滑过）
+  joint: b2WheelJoint | null; // 轮子：装在车身上的 WheelJoint
 }
 
 /** 正在生效的道具：kind 为 'ball' 或技能名，t 剩余秒数 */
@@ -87,22 +82,22 @@ export interface Effect { kind: EffectKind; t: number; total: number }
 
 export interface Car {
   body: Part; front: Part; rear: Part;
-  water: number;              // 车身凹槽里的水（面积），只读；水的状态在 hold 里
-  hold: Hold;
-  spilled: number;            // 本帧洒出的水，给画面做效果
-  spillAt: { x: number; y: number } | null;   // 最近一次从哪儿洒的
+  water: number;              // 车身凹槽里的水（面积），只是读数（粒子数 × 每个粒子的面积）
+  drops: number;              // 车身凹槽里的水粒子数
+  spilled: number;            // 旧的洒水效果接口，一直是 0（洒出来的水就是粒子）
+  spillAt: { x: number; y: number } | null;
   flipTime: number;
   resets: number;
   lastProgressX: number; stuckTime: number;
   effect: Effect | null;      // 正在生效的道具
-  ball: { body: Body; R: number } | null;
-  ghost: boolean;             // 在球里：车不和任何东西碰撞
-  submerged: number;          // 本帧泡在水里的格子数
-  inMud?: boolean;            // 本帧有轮子陷在池底的泥里
+  ball: { body: BodyView; R: number } | null;
+  ghost: boolean;             // 在球里（车是干的，入水不算）
+  submerged: number;          // 车身泡在活着的池子里：1，不然 0（只是读数）
 }
 
 export type Physics = ReturnType<typeof createPhysics>;
-export type Rain = ReturnType<typeof createRain>;
+/** 雨的旧接口（雨现在是粒子，在 physics 里）：caught() = 车里的水粒子数；drops、splashes 是空的 */
+export interface Rain { caught(): number; drops: { x: number; y: number }[]; splashes: { x: number; y: number; t: number }[]; vx: number }
 
 // ---------------------------------------------------------------- 技能和道具
 
@@ -137,6 +132,7 @@ export interface Level {
   timeLimit: number;          // 超时失败
   segments: LevelSegment[];
   endless?: boolean;          // 无尽模式、每日挑战
+  props?: unknown[];          // 关卡机关（#19 的 PropDef，js/core/props.ts 合并进来后换成那个类型）
   // 摊平成列表时加上
   chapter?: number;           // 章节序号
   index?: number;             // 在章节里的序号
@@ -149,7 +145,8 @@ export type FeatureType = 'flat' | 'up' | 'down' | 'hills' | 'steps' | 'pit' | '
 /** 每段地形的类型（用于预告） */
 export interface Feature { x0: number; x1: number; type: FeatureType; label: string }
 /** 水池：level 水面高度，bottom 池底，poly 水面多边形（沿池底走一圈） */
-export interface Pool { x0: number; x1: number; level: number; bottom: number; poly: Pt[] }
+/** 水池。poly：格栅以上的水面多边形（逆时针：左岸水面、左坡脚、右坡脚、右岸水面）；shell：灌水用的池壳多边形（含格栅下的水道）；grate：格栅横条 [x0, y0, x1, y1]（条的上表面） */
+export interface Pool { x0: number; x1: number; level: number; bottom: number; poly: Pt[]; shell: Pt[]; grate: [number, number, number, number][] }
 export interface Zone { x0: number; x1: number }
 /** 道具箱：在这段地形的中间，悬在地面（或水面）上方 */
 export interface Pickup { x: number; y: number; item: ItemKind; taken: boolean }
@@ -183,7 +180,7 @@ export type SessionEvent =
   | { type: 'lose' };
 
 export interface Result {
-  win: boolean; time: number; rain: number; stars: number;
+  win: boolean; time: number; rain: number; mass?: number; stars: number;
   changes: number; kinds: number; itemsUsed: number;
   distance: number; endless: boolean;
 }
@@ -208,6 +205,8 @@ export interface Session {
   changes: number;
   used: Set<PartSpec>;
   itemsUsed: number;
+  weight(): { kg: number; water: number; cap: number; drops: number };
+  fluid(): { pos: Float32Array; count: number; radius: number; vel: Float32Array };
   state: 'play' | 'win' | 'lose';
   result: Result | null;
   events: SessionEvent[];
@@ -227,3 +226,7 @@ export interface Session {
   progress(): number;
   stuck(): boolean;
 }
+
+/** 关卡机关（#19 的 js/core/props.ts 里 createProps 返回的东西）。物理层只用这几样：每步 step(dt)（和 world.Step 同一个 dt，
+ *  断关节要用 1/dt）、画面要的 views()、事件队列 events、拆掉 destroy() */
+export interface PropsHost { step(dt: number): void; views(): unknown[]; events: unknown[]; destroy(): void }

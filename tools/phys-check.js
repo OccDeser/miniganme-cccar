@@ -1,10 +1,11 @@
 // 物理回归检查：跑一批局面（各关、不同的字、道具、技能、无尽模式），逐帧记下车的位置、角度、速度、水量、雨滴，
 // 算成一个指纹。优化物理、雨、字形之后，指纹必须和优化前完全一样（逐位相等，不是“差不多”）。
+// 粒子系统内部排序用 Math.random 挑基准，每个局面开始前把 Math.random 换成固定种子的，指纹才可复现。
 //   npx tsx tools/phys-check.js            打印每个局面的结果和指纹
 //   npx tsx tools/phys-check.js > a.txt     改代码前存一份，改完再跑一份，diff 两个文件
 const { createSession, LEVELS } = require('../js/core/session.js');
 const { makeEndless } = require('../js/core/endless.js');
-const { skillOf } = require('../js/core/skills.js');
+const { mulberry32 } = require('../js/core/rng.js');
 
 // FNV-1a，按 64 位浮点的字节算
 const f64 = new Float64Array(1), u8 = new Uint8Array(f64.buffer);
@@ -18,6 +19,7 @@ function setupOf(str) { if (!str) return null; const c = Array.from(str); return
 
 // script：'auto'（卡住就用道具）或 "x:kind:a:b" 列表，同 tools/sim.js
 function runOne(level, setup, script, maxFrames, view) {
+  Math.random = mulberry32(7);
   const s = createSession(level, setupOf(setup), { seed: 7 });
   const auto = script === 'auto';
   const plan = auto || !script ? [] : script.split(',').map(t => { const [x, kind, a, b] = t.split(':'); return { x: +x, kind, a, b }; });
@@ -38,13 +40,11 @@ function runOne(level, setup, script, maxFrames, view) {
     s.update(1 / 60, view ? view(x, s) : undefined);
     const car = s.phys.car;
     for (const p of [car.body, car.front, car.rear]) {
-      const b = p.body, q = b.getPosition(), v = b.getLinearVelocity();
-      h = mix(h, q.x); h = mix(h, q.y); h = mix(h, b.getAngle()); h = mix(h, v.x); h = mix(h, v.y); h = mix(h, b.getAngularVelocity());
+      const b = p.b, q = b.GetPosition(), v = b.GetLinearVelocity();
+      h = mix(h, q.x); h = mix(h, q.y); h = mix(h, b.GetAngle()); h = mix(h, v.x); h = mix(h, v.y); h = mix(h, b.GetAngularVelocity());
       h = mix(h, p.scale);
     }
-    h = mix(h, car.water); h = mix(h, car.spilled); h = mix(h, car.submerged); h = mix(h, s.rain.caught());
-    h = mix(h, s.rain.drops.length); h = mix(h, s.rain.splashes.length);
-    for (const d of s.rain.drops) { h = mix(h, d.x); h = mix(h, d.y); }
+    h = mix(h, car.drops); h = mix(h, car.submerged); h = mix(h, s.rain.caught()); h = mix(h, s.phys.ps.GetParticleCount());
     frames++;
   }
   const r = s.result || { win: false, time: s.time, rain: s.rain.caught(), stars: 0 };

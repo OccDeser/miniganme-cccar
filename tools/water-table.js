@@ -1,12 +1,14 @@
-// 水性表：代表性的字组合放进标准水池（平路 8 米 → 水池宽 22 米深 1.8 米 → 平路 20 米），
-// 看浮沉、吃水、过池用时。改了 config.ts 里水的参数之后跑一遍，和 traits.ts 给玩家看的“水性”对一对。
+// 水性表：代表性的字组合开过标准水池（平路 8 米 → 水池宽 22 米深 1.8 米 → 平路 20 米），
+// 看过池用时、在池子中段车身吃水多深。水是 @box2d/particles 的粒子，浮力、阻力、划水全是引擎的粒子压力算的。
+// 改了 config.ts 里水、墨、马达的参数之后跑一遍，和 traits.ts 给玩家看的“水性”对一对。
 //   npx tsx tools/water-table.js            全部（车身表、轮子表、车身 × 轮子过池用时、接雨上坡）
 //   npx tsx tools/water-table.js --quick    只要车身表和轮子表
 //   npx tsx --jitless tools/water-table.js --bench   物理每步耗时（无 JIT，接近手机上的小游戏）
-const path = require('path');
+// 浮沉的硬指标在 tools/calib-test.js（断言）和 tools/traits-test.js（估算对引擎）。
 const C = require('../js/core/config.js');
 const { createSession } = require('../js/core/session.js');
 const { traits } = require('../js/core/traits.js');
+const { mulberry32 } = require('../js/core/rng.js');
 
 const POOL = [{ t: 'flat', len: 8 }, { t: 'water', w: 22, d: 1.8 }, { t: 'flat', len: 20 }];
 const HILL = [{ t: 'flat', len: 6 }, { t: 'slope', len: 8, rise: 2 }, { t: 'slope', len: 8, rise: -3 }, { t: 'flat', len: 20 }];
@@ -15,54 +17,56 @@ const BODIES = '口日田回目山凹一十人川大舟船鱼';
 const WHEELS = '十米木水口回中日车之';
 const LIMIT = 70;
 
+// 粒子系统内部排序用 Math.random，每局前换成固定种子，表才可复现
 function session(cs, segs) {
+  Math.random = mulberry32(1);
   const def = { name: 'w', start: { rear: cs[0], body: cs[1], front: cs[2] }, items: {}, targetTime: 99, targetRain: 99, timeLimit: 999, segments: segs };
   return createSession(def, null, { seed: 1 });
 }
 
-// 过池：用时（秒，过不去是 null）、池子中段车身最低点在水面下多深、轮子陷在泥里的时间比例
+// 过池：用时（秒，过不去是 null）、池子中段车身最低点在水面下多深（负数 = 在水面上）、扶正次数
 function cross(cs) {
   const s = session(cs, POOL), pool = s.terrain.pools[0], car = s.phys.car;
-  let tIn = null, n = 0, draft = 0, mud = 0;
+  let tIn = null, n = 0, draft = 0;
   for (let i = 0; i < 60 * LIMIT && s.state === 'play'; i++) {
     s.update(1 / 60);
-    const b = car.body.body, x = b.getWorldCenter().x;
+    const b = car.body.b, x = b.GetWorldCenter().x;
     if (tIn == null && x > pool.x0) tIn = s.time;
-    if (x > pool.x1) return { t: s.time - tIn, draft: draft / n, mud: mud / n };
+    if (x > pool.x1) return { t: s.time - tIn, draft: n ? draft / n : null, resets: car.resets };
     if (x > pool.x0 + 7 && x < pool.x1 - 7) {
       const bb = car.body.shape.bbox;
       let lo = Infinity;
-      for (const [lx, ly] of [[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x0, bb.y1], [bb.x1, bb.y1]]) lo = Math.min(lo, b.getWorldPoint({ x: lx, y: ly }).y);
-      n++; draft += pool.level - lo; if (car.inMud) mud++;
+      for (const [lx, ly] of [[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x0, bb.y1], [bb.x1, bb.y1]]) lo = Math.min(lo, b.GetWorldPoint({ x: lx, y: ly }, { x: 0, y: 0 }).y);
+      n++; draft += pool.level - lo;
     }
   }
-  return { t: null, draft: n ? draft / n : null, mud: n ? mud / n : null };
+  return { t: null, draft: n ? draft / n : null, resets: car.resets };
 }
 
 const pad = (v, w) => { v = String(v); let n = 0; for (const c of v) n += c.charCodeAt(0) > 255 ? 2 : 1; return v + ' '.repeat(Math.max(0, w - n)); };
 const sec = t => (t == null ? '>' + LIMIT : t.toFixed(1));
 
 function bodyTable() {
-  console.log('\n== 车身（配 米 轮） ==  traits 是静态算的，后面是标准水池里实测');
-  console.log(pad('车身', 6) + pad('浮沉', 6) + pad('吃水', 12) + pad('接雨', 14) + pad('过池', 8) + pad('实测吃水', 10) + '陷泥');
+  console.log('\n== 车身（配 米 轮） ==  traits 是静态算的（参考轮是半径 0.8 的圆），后面是标准水池里实测');
+  console.log(pad('车身', 6) + pad('浮沉', 6) + pad('吃水', 12) + pad('接雨', 14) + pad('过池', 8) + pad('实测吃水', 10) + '扶正');
   for (const b of BODIES) {
     const t = traits(b, 'body'), r = cross('米' + b + '米');
-    console.log(pad(b, 6) + pad(t.浮沉, 6) + pad(t.吃水 + (t.draft != null ? ' ' + t.draft.toFixed(2) : ''), 12) + pad(t.接雨量 + ' ' + t.rain + '滴', 14) +
-      pad(sec(r.t) + 's', 8) + pad(r.draft != null ? r.draft.toFixed(2) : '-', 10) + (r.mud != null ? Math.round(r.mud * 100) + '%' : '-'));
+    console.log(pad(b, 6) + pad(t.浮沉, 6) + pad(t.吃水 + (t.draft != null ? ' ' + t.draft.toFixed(2) : ''), 12) + pad(t.接雨量 + ' ' + t.rain + '粒', 14) +
+      pad(sec(r.t) + 's', 8) + pad(r.draft != null ? r.draft.toFixed(2) : '-', 10) + r.resets);
   }
 }
 
 function wheelTable() {
-  console.log('\n== 轮子（配 口 车身） ==  划水 = 轴深 0.5 米、车速 1 米/秒时平均推力；平地 = 平路 20 米用时');
-  console.log(pad('轮子', 6) + pad('划水', 12) + pad('平地', 14) + pad('过池', 8) + pad('实测吃水', 10) + pad('陷泥', 6) + '平路20米');
+  console.log('\n== 轮子（配 口 车身） ==  划水 = 桨叶长度（traits.ts 的 bladeOf）；平地 = 转一圈轴心起伏；平路 = 平路 20 米用时');
+  console.log(pad('轮子', 6) + pad('划水', 12) + pad('平地', 14) + pad('浮', 4) + pad('过池', 8) + pad('实测吃水', 10) + pad('扶正', 6) + '平路20米');
   for (const w of WHEELS) {
     const t = traits(w, 'wheel'), r = cross(w + '口' + w);
     const s = session(w + '口' + w, [{ t: 'flat', len: 60 }]);
     const x0 = s.phys.x();
     let tf = null;
     for (let i = 0; i < 60 * 30 && tf == null; i++) { s.update(1 / 60); if (s.phys.x() > x0 + 20) tf = s.time; }
-    console.log(pad(w, 6) + pad(t.划水 + ' ' + t.thrust.toFixed(1) + 'N', 12) + pad(t.平地抓地 + ' ' + t.bump.toFixed(2), 14) +
-      pad(sec(r.t) + 's', 8) + pad(r.draft != null ? r.draft.toFixed(2) : '-', 10) + pad(r.mud != null ? Math.round(r.mud * 100) + '%' : '-', 6) + (tf != null ? tf.toFixed(1) + 's' : '>30s'));
+    console.log(pad(w, 6) + pad(t.划水 + ' ' + t.blade.toFixed(1), 12) + pad(t.平地抓地 + ' ' + t.bump.toFixed(2), 14) + pad(t.浮 ? '浮' : '-', 4) +
+      pad(sec(r.t) + 's', 8) + pad(r.draft != null ? r.draft.toFixed(2) : '-', 10) + pad(r.resets, 6) + (tf != null ? tf.toFixed(1) + 's' : '>30s'));
   }
 }
 
@@ -72,19 +76,21 @@ function matrix() {
   for (const b of BODIES) console.log(pad(b, 4) + [...WHEELS].map(w => pad(sec(cross(w + b + w).t), 7)).join(''));
 }
 
-// 接雨上坡：槽里先倒这么多水，过一个 2 米高的坡
+// 接雨上坡：槽里先倒几成水（粒子），过一个 2 米高的坡
 function rainHill() {
-  console.log('\n== 接雨上坡：槽里有水时过 8 米长 2 米高的坡（到坡顶的用时，上不去是 ×） ==');
-  const vols = [0, 0.05, 0.1, 0.15, 0.2, 0.3];
-  console.log(pad('', 8) + vols.map(v => pad(v + '㎡' + Math.round(v / C.DROP_VOLUME) + '滴', 13)).join(''));
+  console.log('\n== 接雨上坡：槽里有水时过 8 米长 2 米高的坡（到坡顶的用时，上不去是 ×；剩 = 到坡顶时车里还有几粒水 / 倒进去几粒） ==');
+  const fills = [0, 0.25, 0.5, 0.75, 1];
+  console.log(pad('', 8) + fills.map(v => pad('满' + Math.round(v * 100) + '%', 15)).join(''));
   for (const cs of ['十山十', '米山米', '十凹十', '米凹米', '口凹口']) {
-    console.log(pad(cs, 8) + vols.map(v => {
+    console.log(pad(cs, 8) + fills.map(v => {
       const s = session(cs, HILL);
       s.update(1 / 60);
-      if (v) s.phys.addWater(Math.min(v, s.phys.capacity()));
+      if (v) s.phys.pour(v);
+      s.update(1 / 60);
+      const n0 = s.phys.car.drops;
       let t = null;
       for (let i = 0; i < 60 * 15 && t == null; i++) { s.update(1 / 60); if (s.phys.x() > 14) t = s.time; }
-      return pad(t == null ? '×' : t.toFixed(1) + 's 剩' + s.phys.car.water.toFixed(2), 13);
+      return pad(t == null ? '×' : t.toFixed(1) + 's 剩' + s.phys.car.drops + '/' + n0, 15);
     }).join(''));
   }
 }
@@ -96,10 +102,10 @@ function bench() {
     const s = session(cs, segs);
     for (let i = 0; i < 60; i++) s.update(1 / 60);
     const t0 = process.hrtime.bigint();
-    let n = 0;
-    for (let i = 0; i < 900 && s.state === 'play'; i++) { s.update(1 / 60); n++; }
+    let n = 0, np = 0;
+    for (let i = 0; i < 900 && s.state === 'play'; i++) { s.update(1 / 60); n++; np = Math.max(np, s.phys.ps.GetParticleCount()); }
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    console.log(cs + ' ' + (ms / n).toFixed(3) + ' 毫秒/步');
+    console.log(cs + ' ' + (ms / n).toFixed(3) + ' 毫秒/步，最多 ' + np + ' 个粒子');
     total += ms; steps += n;
   }
   console.log('平均 ' + (total / steps).toFixed(3) + ' 毫秒/步' + (process.execArgv.includes('--jitless') ? '（无 JIT）' : ''));
@@ -108,7 +114,7 @@ function bench() {
 const args = process.argv.slice(2);
 if (args.includes('--bench')) bench();
 else {
-  console.log('水的密度 ' + C.WATER_DENSITY + '，墨比重 ' + C.INK_SG + '，划水系数 ' + C.PADDLE_CD + '，车身阻力 ' + C.HULL_CD + '，一滴雨 ' + C.DROP_VOLUME + '㎡');
+  console.log('墨比重 ' + C.INK_SG + '，物理笔画半宽 ' + C.STROKE_PHYS_TH + ' 米，粒子半径 ' + C.PARTICLE_RADIUS + ' 米，压力 ' + C.PARTICLE_PRESSURE + '，粒子上限 ' + C.PARTICLE_CAP);
   bodyTable();
   wheelTable();
   if (!args.includes('--quick')) { matrix(); rainHill(); }

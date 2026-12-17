@@ -1,6 +1,6 @@
 // 性能测试。iOS 小游戏没有 JIT，用 node 的 --jitless 模拟：
 //   npx tsx --jitless tools/bench.js              全部
-//   npx tsx --jitless tools/bench.js physics      物理每帧（几关取平均，分开 planck 和我们自己的水、雨）
+//   npx tsx --jitless tools/bench.js physics      物理每帧（几关取平均，分开引擎 world.Step（含粒子水、雨）和我们自己的每步逻辑）
 //   npx tsx --jitless tools/bench.js recog        识别一次（中档模拟笔迹）
 //   npx tsx --jitless tools/bench.js prepare      识别器启动预处理（全部字）
 //   npx tsx --jitless tools/bench.js shape        buildShape 首次构建一个字（车身、轮子）
@@ -20,15 +20,15 @@ function benchPhysics() {
   for (const st of setups) if (st) for (const r of ['rear', 'body', 'front']) buildShape(st[r], r === 'body' ? 'body' : 'wheel');
   buildShape('十', 'wheel'); buildShape('一', 'body');
   const FR = jit ? 3600 : 1200;
-  let tot = 0, tPlanck = 0, tPhys = 0, tRain = 0, frames = 0, worst = 0;
+  let tot = 0, tStep = 0, tPhys = 0, frames = 0, worst = 0, maxP = 0;
   const per = [];
   for (let li = 0; li < LEVELS.length; li++) {
     for (const st of setups) {
+      Math.random = mulberry32(3);   // 粒子系统内部排序用 Math.random
       const s = createSession(li, st, { seed: 3 });
-      const w = s.phys.world, ws = w.step.bind(w), ps = s.phys.step, ru = s.rain.update;
-      w.step = (...a) => { const t = now(); ws(...a); tPlanck += now() - t; };
+      const w = s.phys.world, ws = w.Step.bind(w), ps = s.phys.step;
+      w.Step = (...a) => { const t = now(); ws(...a); tStep += now() - t; };
       s.phys.step = dt => { const t = now(); ps(dt); tPhys += now() - t; };
-      s.rain.update = (dt, v) => { const t = now(); ru(dt, v); tRain += now() - t; };
       let lt = 0, lf = 0;
       for (let f = 0; f < FR && s.state === 'play'; f++) {
         const x = s.phys.x();
@@ -36,13 +36,14 @@ function benchPhysics() {
         s.update(1 / 60, { x0: x - 4, x1: x + 9, top: s.terrain.groundY(x) + 8 });
         const d = now() - t;
         lt += d; lf++; if (d > worst) worst = d;
+        maxP = Math.max(maxP, s.phys.ps.GetParticleCount());
       }
       tot += lt; frames += lf;
       per.push(LEVELS[li].name + (st ? st.rear + st.body + st.front : '默认') + ' ' + f2(lt / lf));
     }
   }
-  console.log('物理每帧', f2(tot / frames) + 'ms', '（planck', f2(tPlanck / frames) + 'ms，水/浮力/技能', f2((tPhys - tPlanck) / frames) + 'ms，雨', f2(tRain / frames) + 'ms）',
-    '最慢一帧', f2(worst) + 'ms', '共', frames, '帧');
+  console.log('物理每帧', f2(tot / frames) + 'ms', '（引擎 world.Step', f2(tStep / frames) + 'ms，其余每步逻辑', f2((tPhys - tStep) / frames) + 'ms）',
+    '最慢一帧', f2(worst) + 'ms', '共', frames, '帧，粒子最多', maxP);
   console.log('  各局', per.join(' | '));
 }
 

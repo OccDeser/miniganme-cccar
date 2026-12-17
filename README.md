@@ -13,7 +13,7 @@
 
 ## 构建
 
-代码是 TypeScript（入口 `js/index.ts`、平台适配 `js/platform/`、和画面无关的 `js/core/`）加 JavaScript（画面层 `js/game/`，之后再转）。微信只认根目录的 `game.js`，它是 esbuild 把入口和所有引用到的模块（包括 npm 的 planck 和字库）打成的一个文件，不进仓库。
+代码是 TypeScript（入口 `js/index.ts`、平台适配 `js/platform/`、和画面无关的 `js/core/`）加 JavaScript（画面层 `js/game/`，之后再转）。微信只认根目录的 `game.js`，它是 esbuild 把入口和所有引用到的模块（包括 npm 的 @box2d 物理引擎和字库）打成的一个文件，不进仓库。
 
 ```
 npm run build        # 打包一次（压缩），生成 game.js
@@ -50,7 +50,7 @@ node tools/build-glyphs.js 路径/graphics.txt
 
 ## 许可
 
-- planck.js（npm 包 `planck`，打包进 `game.js`）：MIT，见 `licenses/planck.txt`；`game.js` 末尾也保留了它的许可证声明
+- 物理引擎 @box2d/core + @box2d/particles（Box2D 的 TypeScript 移植，粒子部分来自 LiquidFun；npm 包，打包进 `game.js`）：MIT 和 zlib，见 `licenses/box2d.txt`
 - `assets/fonts/`：马善政毛笔楷书、霞鹜文楷的子集，SIL Open Font License 1.1，见该目录下的许可证。界面素材的说明见 `assets/ui/README.md`，重新生成：`node tools/make-assets.js`（原始字体会下载到 `.cache/fonts/`），展示图：`npx tsx tools/ui-gallery.js`
 - `data/glyphs.js`：源自 makemeahanzi 的 graphics.txt，受 Arphic Public License 约束，见 `data/LICENSE-glyphs.txt`。上架前请补上许可证全文，并核对能否商用。
 

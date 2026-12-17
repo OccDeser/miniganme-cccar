@@ -16,14 +16,8 @@ const { createTutorial } = require('../tutorial.js');
 const ease = x => x * x * (3 - 2 * x);
 const INTRO_T = 3.6;   // 开局介绍卡停留多久（秒）
 
-// 车重读数：session 有 weight() 就用它（{ kg 整车含水, water 水的千克, cap 车身满载的水, drops 接到的滴数 }）。
-// 占位：session 还没有 weight() 时，车重先写死，接雨滴数是真的（一滴约 1 克，见 config.DROP_VOLUME）。接上后删掉
-const PLACEHOLDER_KG = 4.2;
-function weightOf(s) {
-  if (s.weight) return s.weight();
-  const drops = s.rain.caught(), water = drops * 0.001;
-  return { kg: PLACEHOLDER_KG + water, water, cap: 0.12, drops };
-}
+// 车重读数：{ kg 整车含水, water 水的千克, cap 车身凹槽装满的千克数, drops 车里的水粒子数 }（物理引擎里的质量和粒子数）
+const weightOf = s => s.weight();
 
 module.exports = function createPlay(G) {
   let session = null, wv = null, run = null, level = -1, def = null, picks = null;

@@ -1,5 +1,6 @@
 // 地形：把关卡里的一段段地形拼成折线，并记录水池、雨区、道具箱和每段的类型（用于预告）
 import type { Feature, FeatureType, Level, Pickup, Pool, Pt, Terrain, Zone } from './types';
+import C = require('./config');
 
 const LABEL: Record<Exclude<FeatureType, 'finish'>, string> = { flat: '平路', up: '上坡', down: '下坡', hills: '山丘', steps: '台阶', pit: '坑', water: '水' };
 
@@ -47,11 +48,25 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
         // slope：河岸每深 1 米横向走多少米，越小岸越陡，沉底的车越难爬上来
         const sl = s.slope == null ? 2.8 : s.slope;
         const bank = s.d * sl, ox = x, oy = y;
-        add(ox + bank, oy - s.d); add(ox + s.w - bank, oy - s.d); add(ox + s.w, oy);
         const level = oy - 0.15;
-        // 水面多边形：沿池底走一圈
+        // 车开的是一层格栅（岸坡 + 池底），格栅底下还有 GRATE_GAP 米高的水道，真正的池壳在水道下面。
+        // 二维里车轮压在实心池底上会把水封住：车前的水被推成一堵墙（像活塞），轮子底下也没有往上的水压（被“吸”在池底）。
+        // 有了水道，水能从车底下流过去
+        const g = C.GRATE_GAP, drop = g * Math.hypot(sl, 1) / sl;            // 岸坡上垂直方向要让出的高度
+        const bx = Math.min(ox + s.w / 2 - 0.5, ox + (s.d + g - drop) * sl);  // 池壳的坡脚
+        add(ox, oy - drop); add(bx, oy - s.d - g); add(ox + s.w - (bx - ox), oy - s.d - g); add(ox + s.w, oy - drop); add(ox + s.w, oy);
+        // 格栅：沿 岸顶 → 坡脚 → 池底 → 坡脚 → 岸顶 每隔一段放一根短横条
+        const path: Pt[] = [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w, oy]];
+        const grate: [number, number, number, number][] = [];
+        const lens = [0, 1, 2].map(i => Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]));
+        const at = (t: number): Pt => { for (let i = 0; i < 3; i++) { if (t <= lens[i] || i === 2) { const u = Math.min(1, t / lens[i]); return [path[i][0] + (path[i + 1][0] - path[i][0]) * u, path[i][1] + (path[i + 1][1] - path[i][1]) * u]; } t -= lens[i]; } return path[3]; };
+        const total = lens[0] + lens[1] + lens[2], pitch = C.GRATE_BAR + C.GRATE_SLOT;
+        const n = Math.max(1, Math.round((total - C.GRATE_BAR) / pitch)), step = (total - C.GRATE_BAR) / n;   // 两头各一根，正好压在岸顶
+        for (let i = 0; i <= n; i++) { const a = at(i * step), b = at(i * step + C.GRATE_BAR); grate.push([a[0], a[1], b[0], b[1]]); }
+        // 水面多边形（格栅以上，画面、镜头用）和灌水用的池壳多边形（含水道）
         const poly: Pt[] = [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w - 0.15 * sl, level]];
-        pools.push({ x0: ox, x1: ox + s.w, level, bottom: oy - s.d, poly });
+        const shell: Pt[] = [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [ox + s.w - (bx - ox), oy - s.d - g], [ox + s.w, oy - drop], [ox + s.w, level]];
+        pools.push({ x0: ox, x1: ox + s.w, level, bottom: oy - s.d, poly, shell, grate });
         break;
       }
       default: throw new Error('未知地形 ' + (s as { t: string }).t);
