@@ -1,13 +1,18 @@
 // 备车：开局前写好三个字（后轮、车身、前轮），看地形和道具，出发
 const LEVELS = require('../../core/levels.js');
 const { ROLES, ROLE_NAME } = require('../../core/session.js');
-const { SKILLS, ORDER, ITEMS, ITEM_ORDER, skillOf } = require('../../core/skills.js');
+const { SKILLS, ORDER, ITEMS, ITEM_ORDER, SHOWN, skillOf } = require('../../core/skills.js');
+const glyphs = require('../../core/glyphs.js');
 const { buildShape } = require('../../core/shape.js');
 const { buildTerrain } = require('../../core/terrain.js');
 const C = require('../../core/config.js');
-const { COLOR, text, drawShape, roundRect, hit } = require('../draw.js');
-const { TINT, levelTitle, btn, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow } = require('../ui.js');
+const { COLOR, text, glyph, drawShape, roundRect, hit } = require('../draw.js');
+const { TINT, levelTitle, btn, panel, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow } = require('../ui.js');
 const { createPad } = require('../pad.js');
+const { createTutorial, skillProgress } = require('../tutorial.js');
+
+const STROKES = new Map();   // 技能字表里的字形，解一次就记着
+const strokesOf = ch => { if (!STROKES.has(ch)) STROKES.set(ch, glyphs.strokesOf(ch)); return STROKES.get(ch); };
 
 module.exports = function createSetup(G) {
   let level = 0, def = null, terrain = null, picks = null, selected = 'front', candRole = null, overlay = null;
@@ -19,7 +24,7 @@ module.exports = function createSetup(G) {
     G.state.setPicks(level, picks);
     if (fresh) G.sfx('recog');
     const k = skillOf(ch);
-    if (fresh && k) G.toast('「' + ch + '」带技能：' + SKILLS[k].name, 1.6);
+    if (fresh && k && !tut.discover(ch)) G.toast('「' + ch + '」带技能：' + SKILLS[k].name, 1.6);
   });
 
   function layout() {
@@ -45,6 +50,7 @@ module.exports = function createSetup(G) {
     pad,
     get picks() { return picks; },
     get overlay() { return overlay; },
+    get selected() { return selected; },
     // args：{ level: 关卡序号 }
     enter(args) {
       level = args.level;
@@ -54,18 +60,20 @@ module.exports = function createSetup(G) {
       selected = 'front'; candRole = null; overlay = null;
       pad.reset();
       G.toasts.length = 0;
+      tut.enter(def);
     },
-    update(dt) { S.L = layout(); pad.update(dt); },
-    touch(type, t) { return pad.touch(type, t, !overlay); },
+    update(dt) { S.L = layout(); pad.update(dt); tut.update(dt); },
+    touch(type, t) { return !tut.blocks(type, t) && pad.touch(type, t, !overlay); },
     tap(x, y) {
       const L = S.L;
+      if (tut.tap(x, y)) return;
       if (overlay) { overlay = null; return; }
       if (hit(L.back, x, y)) { G.sfx('tap'); G.go('levels'); return; }
       for (const r of ROLES) if (hit(L.tabs[r], x, y)) { G.sfx('tap'); selected = r; return; }
       if (pad.tap(x, y)) return;
       if (hit(L.skills, x, y)) { G.sfx('tap'); overlay = 'skills'; return; }
       if (hit(L.go, x, y)) { G.sfx('tap'); G.go('play', { level, picks: Object.assign({}, picks) }); return; }
-      L.cands.forEach((b, i) => { if (hit(b, x, y) && pad.cands[i]) { G.sfx('tap'); picks[candRole] = pad.cands[i]; G.state.setPicks(level, picks); } });
+      L.cands.forEach((b, i) => { if (hit(b, x, y) && pad.cands[i]) { G.sfx('tap'); picks[candRole] = pad.cands[i]; G.state.setPicks(level, picks); tut.discover(pad.cands[i]); } });
     },
     draw() {
       const { ctx, W } = G, L = S.L, t = G.top();
@@ -90,8 +98,11 @@ module.exports = function createSetup(G) {
       btn(G, L.go, '出发', { size: 19, bold: true, fill: COLOR.red });
       drawToasts(G, pad.rect.y + 30);
       if (overlay === 'skills') drawSkillsOverlay();
+      tut.draw();
     },
+    skillTable,
   };
+  const tut = S.tut = createTutorial(G, 'setup', S);
 
   // 车的样子
   function drawPreview(ctx, pv) {
@@ -108,20 +119,33 @@ module.exports = function createSetup(G) {
     text(ctx, '车身「' + picks.body + '」' + bodyTraits(picks.body), pv.x + 10, pv.y + 13, 11, COLOR.inkSoft, 'left');
   }
 
+  // 技能字表：每类前 SHOWN 个字直接给出，其余写过（记进字帖）才点亮，没写过是空格
+  function skillTable() {
+    const chars = G.state.data.chars;
+    return ORDER.map(k => ({ k, cells: Array.from(SKILLS[k].chars).map((ch, i) => ({ ch, st: chars.indexOf(ch) >= 0 ? 'lit' : i < SHOWN ? 'shown' : 'hidden' })) }));
+  }
+
   function drawSkillsOverlay() {
     const { ctx, W, H } = G;
     ctx.fillStyle = 'rgba(20,18,15,0.55)'; ctx.fillRect(0, 0, W, H);
     const rowH = 58, b = { x: 18, y: Math.max(G.top() + 10, (H - (96 + ORDER.length * rowH)) / 2), w: W - 36, h: 96 + ORDER.length * rowH };
     roundRect(ctx, b.x, b.y, b.w, b.h, 16); ctx.fillStyle = COLOR.panel; ctx.fill();
+    const prog = skillProgress(G.state.data.chars);
     text(ctx, '技能字表', W / 2, b.y + 28, 19, COLOR.ink, 'center', true);
-    text(ctx, '这些字带技能，用「技能」道具激活；当轮子还是车身都行', W / 2, b.y + 52, 12, COLOR.inkSoft);
-    ORDER.forEach((k, i) => {
-      const s = SKILLS[k], y = b.y + 76 + i * rowH;
+    text(ctx, '已发现 ' + prog.found + '/' + prog.total, b.x + b.w - 16, b.y + 28, 12, COLOR.red, 'right', true);
+    text(ctx, '用「技能」道具激活；空格里的字等你自己写出来', W / 2, b.y + 52, 12, COLOR.inkSoft);
+    skillTable().forEach((r, i) => {
+      const s = SKILLS[r.k], y = b.y + 76 + i * rowH;
       text(ctx, s.name, b.x + 16, y + 14, 16, COLOR.red, 'left', true);
       text(ctx, s.desc + (s.time >= 1 ? '（' + s.time + ' 秒）' : ''), b.x + 70, y + 14, 12, COLOR.inkSoft, 'left');
-      text(ctx, Array.from(s.chars).join(' '), b.x + 16, y + 38, 18, COLOR.ink, 'left');
+      const cs = Math.min(24, (b.w - 32 - 3 * 11) / 12);
+      r.cells.forEach((c, j) => {
+        const cx = b.x + 16 + cs / 2 + j * (cs + 3), cy = y + 39;
+        if (c.st === 'hidden') panel(ctx, { x: cx - cs / 2 + 1, y: cy - cs / 2 + 1, w: cs - 2, h: cs - 2 }, { kind: 'slot', r: 4 });
+        else glyph(ctx, strokesOf(c.ch), cx, cy - 62 * cs / 1024, cs, c.st === 'lit' ? COLOR.red : COLOR.ink, Math.max(1.8, cs * 0.09));
+      });
     });
-    text(ctx, '点任意处关闭', W / 2, b.y + b.h - 14, 12, COLOR.inkSoft);
+    text(ctx, '当轮子、车身都行 · 红字是写过的 · 点任意处关闭', W / 2, b.y + b.h - 14, 12, COLOR.inkSoft);
   }
 
   return S;

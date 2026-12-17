@@ -7,6 +7,7 @@ const { COLOR, text, roundRect, hit } = require('../draw.js');
 const { levelTitle, btn, drawStrip, drawCands, drawRoleCard, drawToasts, row, roleRow } = require('../ui.js');
 const { createPad } = require('../pad.js');
 const { createWorldView } = require('../world-view.js');
+const { createTutorial } = require('../tutorial.js');
 
 const ease = x => x * x * (3 - 2 * x);
 
@@ -57,7 +58,7 @@ module.exports = function createPlay(G) {
   function handleEvents() {
     const s = session, carP = () => s.phys.car.body.body.getPosition();
     for (const e of s.events.splice(0)) {
-      if (e.type === 'changed') { G.toast(ROLE_NAME[e.role] + ' → ' + e.ch, 1.2); G.vibrate(); G.sfx('swap'); }
+      if (e.type === 'changed') { G.toast(ROLE_NAME[e.role] + ' → ' + e.ch, 1.2); G.vibrate(); G.sfx('swap'); tut.discover(e.ch); }
       else if (e.type === 'pickup') { G.toast('捡到「' + ITEMS[e.item].name + '」', 1.4); const p = carP(); wv.puff(p.x, p.y + 1, COLOR.gold); G.vibrate(); G.sfx('pickup'); }
       else if (e.type === 'effect') {
         G.toast(e.kind === 'ball' ? '套上球了！' : SKILLS[e.kind].name + '！', 1.2); G.vibrate(true);
@@ -87,17 +88,21 @@ module.exports = function createPlay(G) {
       G.toast(def.tip, 3.5);
       G.state.addChars([picks.front, picks.rear, picks.body]);
       G.audio.setMusic(true, 0.36);
+      tut.enter(def);
     },
     update(dt) {
       const s = session;
       swapAnim = Math.max(0, Math.min(1, swapAnim + (s.swap ? dt : -dt) * 5));
       S.L = layout();
       if (s.state === 'play') {
-        wv.update(s, s.swap ? dt * C.SWAP_SLOWMO : dt, S.L.world);
-        s.update(dt, wv.view());
+        if (!tut.paused()) {   // 引导讲解时比赛暂停，写字板照常识别
+          wv.update(s, s.swap ? dt * C.SWAP_SLOWMO : dt, S.L.world);
+          s.update(dt, wv.view());
+        }
         pad.update(dt);
       }
       handleEvents();
+      tut.update(dt);
       if (s.state !== 'play') {
         resultDelay -= dt;
         if (resultDelay <= 0) {
@@ -107,9 +112,10 @@ module.exports = function createPlay(G) {
       }
       S.L = layout();
     },
-    touch(type, t) { return pad.touch(type, t, session && session.swap && session.state === 'play', [S.L.done]); },
+    touch(type, t) { return !tut.blocks(type, t) && pad.touch(type, t, session && session.swap && session.state === 'play', [S.L.done]); },
     tap(x, y) {
       const s = session, L = S.L;
+      if (tut.tap(x, y)) return;
       if (hit(L.back, x, y)) { G.sfx('tap'); G.go('setup', { level }); return; }
       if (s.state !== 'play') return;
       if (s.swap) {
@@ -150,8 +156,10 @@ module.exports = function createPlay(G) {
       ctx.fillStyle = COLOR.paperDark; ctx.fillRect(0, S.L.world.h, W, H - S.L.world.h);
       ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, S.L.world.h, W, 2);
       if (session.swap) drawSwapPanel(); else drawItemPanel();
+      tut.draw();
     },
   };
+  const tut = S.tut = createTutorial(G, 'play', S);
 
   function drawHud() {
     const { ctx, W } = G, s = session, L = S.L;
