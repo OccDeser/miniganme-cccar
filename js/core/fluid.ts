@@ -128,18 +128,30 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   let rainAcc = 0;
   const pd = { flags: WATER, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0 };
 
+  // 一直下雨的地方（机关的容器上方，比如吊桥的水桶）：不管镜头在哪都下，不然桶里的水多少要看镜头跟得多紧
+  const always: [number, number][] = [];
+  function spray(g: typeof rains[number], x0: number, x1: number, dt: number) {
+    if (x1 <= x0) return;
+    rainAcc += C.RAIN_RATE * (x1 - x0) * dt;
+    while (rainAcc >= 1) {
+      rainAcc -= 1;
+      if (ps.GetParticleCount() >= C.PARTICLE_CAP - 8) continue;   // 到上限了：这一滴不发
+      pd.position.Set(x0 + rand() * (x1 - x0), g.nozzle - rand() * 0.3);
+      pd.velocity.Set(-0.6, -C.RAIN_SPEED);
+      pd.lifetime = C.RAIN_LIFE;
+      ps.CreateParticle(pd);
+    }
+  }
   function rain(dt: number, view: View) {
     for (const g of rains) {
       const x0 = Math.max(g.z.x0, view.x0), x1 = Math.min(g.z.x1, view.x1);
-      if (x1 <= x0) continue;
-      rainAcc += C.RAIN_RATE * (x1 - x0) * dt;
-      while (rainAcc >= 1) {
-        rainAcc -= 1;
-        if (ps.GetParticleCount() >= C.PARTICLE_CAP - 8) continue;   // 到上限了：这一滴不发
-        pd.position.Set(x0 + rand() * (x1 - x0), g.nozzle - rand() * 0.3);
-        pd.velocity.Set(-0.6, -C.RAIN_SPEED);
-        pd.lifetime = C.RAIN_LIFE;
-        ps.CreateParticle(pd);
+      spray(g, x0, x1, dt);
+      // 镜头外的“一直下”的那几段（和镜头里的那段不重复）
+      for (const [a0, a1] of always) {
+        const b0 = Math.max(g.z.x0, a0), b1 = Math.min(g.z.x1, a1);
+        if (b1 <= b0) continue;
+        if (x1 <= x0 || b1 <= x0 || b0 >= x1) spray(g, b0, b1, dt);
+        else { spray(g, b0, Math.min(b1, x0), dt); spray(g, Math.max(b0, x1), b1, dt); }
       }
     }
   }
@@ -239,6 +251,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     leaked: () => leaked,      // 漏进封闭气舱的粒子数（应该是 0，测试用）
     count: () => ps.GetParticleCount(),
     keep: (fn: (x: number, y: number) => boolean) => { keepers.push(fn); },
+    alwaysRain: (x0: number, x1: number) => { always.push([x0, x1]); },
   };
 }
 

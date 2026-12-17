@@ -151,8 +151,8 @@ export interface Level {
 /** 第三颗星的判定：写了的几条都要满足（到终点是前提）。
  *  ink：整局画过的墨（开局三笔 + 重画的笔）不超过这么多米；water：到终点时车里至少这么多滴水；
  *  tank：终点水箱（机关 tank）里至少这么多滴；noItems：没用过道具（重画、球、装置）；dry：车身一次也没泡进水里；
- *  noHit：没被摆锤撞到；intact：木板桥没断 */
-export interface Star3Rule { ink?: number; water?: number; tank?: number; noItems?: true; dry?: true; noHit?: true; intact?: true }
+ *  noHit：没被摆锤撞到；intact：木板桥没断；noFlip：没翻过车（翻车后自动扶正算翻过） */
+export interface Star3Rule { ink?: number; water?: number; tank?: number; noItems?: true; dry?: true; noHit?: true; intact?: true; noFlip?: true }
 
 export interface Chapter { name: string; desc: string; levels: Level[] }
 

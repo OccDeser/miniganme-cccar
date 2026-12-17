@@ -55,6 +55,9 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     } else if (p.type === 'drawbridge') {
       const [bw, bh] = d.bucket ?? [1.4, 1.3], bucket = p.bodies[1];
       phys.liquid.keep((x, y) => { const q = bucket.GetPosition(); return Math.abs(x - q.x) < bw / 2 && y > q.y - bh / 2 && y < q.y + bh / 2 + 0.3; });
+      // 水桶上方的雨不看镜头一直下：桥什么时候放下只看开局后过了多久，游戏里和工具里一样
+      const q0 = bucket.GetPosition();
+      phys.liquid.alwaysRain(q0.x - bw / 2 - 0.4, q0.x + bw / 2 + 0.4);
     }
   }
   // 池子灌上水以后再建池子里的机关
@@ -230,6 +233,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     if (r.noItems && s.itemsUsed > 0) return false;
     if (r.dry && s.wet) return false;
     if (r.noHit && s.hit) return false;
+    if (r.noFlip && phys.car.resets > 0) return false;
     if (r.intact && propList().some(h => h.type === 'plankbridge' && h.state().broken)) return false;
     return true;
   }

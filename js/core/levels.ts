@@ -17,7 +17,8 @@
 //
 // 摸出来的规律（真车：预设零件拼的车，tools/sim.js 复查）：
 //   坑 宽 2.2 深 1.5 几乎都过；宽 2.8 深 2 只有大圆轮、圆轮 + 轻车身、十字轮 + 横杆过得去；宽 3.4 谁也过不去（球能滚过 4 米）
-//   台阶 高 1.2：圆轮 + 横杆（太轻、车身低）和方轮上不去；高 1.4：十字、桨轮、大圆轮 + 船身上不去
+//   台阶 高 1.2：圆轮 + 横杆（太轻、车身低）和方轮上不去；高 1.4：十字、桨轮、大圆轮 + 船身上不去；
+//   高 1.6：大圆轮 + 方箱、小圆轮 + 横梁 9 秒上去，星轮、弯桨扒 15～17 秒，齿轮、圆轮 + 水槽 35 秒以上，圆轮 + 方箱、方轮上不去
 //   深水（深 3 以上）：只有桨轮、弯桨配封闭车身（会浮又会划）过得去；圆轮浮着但划不动，沉底的车爬不上对岸的坡
 //   浅水（深 0.6）：都过得去，圆轮、大圆轮车身不沾水，桨轮、齿轮溅得车身湿
 //   接雨：上面开口的车身（水槽、水桶、船身）接得到，30 米的雨区水槽接 40～50 滴（一滴 0.0456 千克）
@@ -81,7 +82,7 @@ const CHAPTERS: Chapter[] = [
         name: '台阶',
         tip: '一级 1.6 米的高台。轮子够大才搭得上台边，很轻的车也扒得上去；上不去就在台前用球',
         start: car('circle/box'), items: { ball: 1 },
-        targetTime: 20, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 45,
+        targetTime: 12, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 45,
         segments: [
           { t: 'flat', len: 12 },
           { t: 'steps', n: 1, h: 1.6, w: 6 },
@@ -106,16 +107,17 @@ const CHAPTERS: Chapter[] = [
       ]),
       L({
         name: '推箱',
-        tip: '铁箱把路堵住了，推进前面的坑里就是桥。车太轻推不动，带角的轮子推起来打滑',
+        tip: '铁箱把路堵住了，推进前面的坑里就是桥。车太轻、或者轮子带辐条，顶着箱子会翘起车头翻过去',
         start: car('circle/box'), items: {},
-        targetTime: 20, star3: '墨 ≤ 17 米', star3Rule: { ink: 17 }, timeLimit: 45,
+        targetTime: 11, star3: '不翻车', star3Rule: { noFlip: true }, timeLimit: 45,
         segments: [
           { t: 'flat', len: 17 },
           { t: 'pit', w: 3, d: 1.8 },
           { t: 'flat', len: 20 },
         ],
       }, () => [
-        { type: 'crate', x: 13, w: 1.6, h: 1.8, material: 'steel', density: 1.4, friction: 0.3 },
+        // 摩擦小：轮子顶着箱子的面爬不上去，只能推（摩擦 0.3 时轮子顺着箱面往上爬，哪辆车都翻）
+        { type: 'crate', x: 13, w: 1.6, h: 1.8, material: 'steel', density: 1.4, friction: 0.12 },
       ]),
       L({
         name: '初雨',
@@ -133,7 +135,7 @@ const CHAPTERS: Chapter[] = [
   },
   {
     name: '第二章 · 涉水测试',
-    desc: '浮还是沉、划不划得动：浅滩、深水、拦网、浮桥、雨里过河',
+    desc: '浮还是沉、划不划得动：浅滩、深水、拦网、浮桥、雨里过河、喷射',
     levels: [
       L({
         name: '浅滩',
@@ -299,7 +301,7 @@ const CHAPTERS: Chapter[] = [
   },
   {
     name: '第四章 · 全天候测试',
-    desc: '把前面的都连起来：先重后轻、雨里爬坡、送水、吊桥、先沉后浮',
+    desc: '雨水是重量，也是麻烦：先重后轻、雨后爬坡、雨后弹射、雨水放吊桥、雨里钻网、结业',
     levels: [
       L({
         name: '先重后轻',
@@ -347,20 +349,21 @@ const CHAPTERS: Chapter[] = [
       ]),
       L({
         name: '吊桥',
-        tip: '吊桥收着。雨落进格栅下的水桶，桶够重桥才放下来——冲得太快就掉进河里',
+        tip: '吊桥收着。雨下进河里吊着的水桶，桶够重桥才放下来——冲得太快就掉进河里',
         start: car('circle/box'), items: {},
         targetTime: 20, star3: '墨 ≤ 20 米', star3Rule: { ink: 20 }, timeLimit: 60,
         segments: [
           { t: 'flat', len: 10 },
-          { t: 'flat', len: 12 },
-          { t: 'well', w: 3.2, d: 3.8, rain: true },
-          { t: 'flat', len: 4, rain: true },
+          { t: 'flat', len: 16 },
           { t: 'hills', len: 16, amp: 0.6, n: 2 },
-          { t: 'pit', w: 6, d: 5, wall: 0 },
+          { t: 'flat', len: 13 },
+          { t: 'pit', w: 6, d: 5, wall: 0, rain: true },
           { t: 'flat', len: 14 },
         ],
       }, x => [
-        { type: 'drawbridge', x: x[5], bucketX: x[2] + 1.6 - x[5], bucket: [2.6, 1.2], need: 0.9 },
+        // 水桶吊在河里（不要格栅：辐条轮会卡在格栅缝里），桶上的雨不看镜头一直下（session.ts）。
+        // 桶里 1.8 千克水要 9～10.6 秒，桥什么时候放下只看开局后过了多久：圆轮车 8～9 秒就到河边，掉下去；小圆轮、星轮、桨轮 12 秒以后才到
+        { type: 'drawbridge', x: x[4], bucketX: 1.4, bucket: [1.8, 2.6], need: 1.8, grate: false },
       ]),
       L({
         name: '雨中拦网',

@@ -1,10 +1,10 @@
 // 关卡验收（#1、#7）。每关记下来：
 //   sols   解法：[车, 道具脚本, 期望星数]。车写预设名「后轮/车身/前轮」，脚本格式见 tools/sim.js。
-//          每个解法都要在 3 个种子上、再加开头多 2 米平路（shift）上都过，星数不少于期望；每关至少一个解法拿得到 ★★★
+//          每个解法都要在 3 个种子上、再加开头多 2 米平路（shift）上都过，星数不少于期望，而且不翻车；每关至少一个解法拿得到 ★★★
 //   traps  陷阱车：[车, 道具脚本, 期望, 原因]。期望 'fail' = 过不去，'no3' = 拿不到第三颗星（多半过得去，差在第三颗星的要求上）；
 //          原因是一串检查（全要成立），说明它是按设计的原因输的：
 //            ev:类型  出过这个机关事件（bridgeBroke gateOpen springFire bridgeDown pontoonSink tankFull）   !ev:类型  没出过
-//            x<数     最后停在这个位置之前（卡在哪个障碍前）   wet  车身泡过水   !wet  没泡过   hit  被摆锤撞过
+//            x<数     最后停在这个位置之前（卡在哪个障碍前）   wet  车身泡过水   !wet  没泡过   hit  被摆锤撞过   flip  翻过车
 //            ink>数   墨超了   drops<数  到终点时车里的水少于这么多滴   kg>数  最重的时候超过这么多千克
 //   noShift 这关不做 shift 测试的理由（时机类的关：开头多 2 米，车到机关的时刻就变了，本来就该不一样）
 // 再用一组常用车（不用道具）扫全部关卡，打一张矩阵（#7）：没有哪辆车每关都三星（不“通吃”）。
@@ -30,9 +30,9 @@ const SOL = {
   },
   '1-4': { focus: '跷板：谁都过，比墨', sols: [['small/bar', '', 3], ['circle/box', '', 2]], traps: [['circle/box', '', 'no3', 'ink>11']] },
   '1-5': {
-    focus: '推箱：要够重、圆轮；省墨要水槽车身',
-    sols: [['circle/cup', '', 3], ['circle/box', '', 2]],
-    traps: [['small/bar', '', 'fail', 'x<17'], ['star/slab', '', 'fail', 'x<17'], ['circle/box', '', 'no3', 'ink>17']],
+    focus: '推箱：太轻、辐条轮顶着箱子会翘头翻车',
+    sols: [['circle/box', '', 3], ['big/box', '', 3], ['circle/cup', '', 3]],
+    traps: [['small/bar', '', 'no3', 'flip'], ['paddle/box', '', 'no3', 'flip']],
   },
   '1-6': { focus: '接雨', sols: [['circle/cup', '', 3], ['circle/bucket', '', 3]], traps: [['circle/box', '', 'no3', 'drops<30']] },
   // ---- 第二章 涉水测试
@@ -75,7 +75,7 @@ const SOL = {
   },
   '3-3': {
     focus: '水炮：顶不住就被推回坑里',
-    sols: [['circle/box', '', 3], ['big/boat', '', 3], ['big/box', '', 2]],
+    sols: [['circle/box', '', 3], ['big/boat', '', 3]],   // big/box 也过，但开头多 2 米时被水柱掀翻过一次
     traps: [['gear/box', '', 'fail', 'x<26'], ['small/bar', '', 'fail', 'x<26'], ['star/slab', '', 'fail', 'x<26']],
   },
   '3-4': {
@@ -111,10 +111,9 @@ const SOL = {
     traps: [['circle/cup', '', 'fail', 'ev:springFire x<52'], ['circle/bucket', '', 'fail', 'ev:springFire x<52']],
   },
   '4-4': {
-    focus: '雨落进水桶放吊桥：开慢点',
-    noShift: '时机关：雨落进水桶要时间，车到河边的时刻跟着开头的路长变',
-    sols: [['star/slab', '', 3]],
-    traps: [['circle/box', '', 'fail', 'x<52'], ['big/box', '', 'fail', 'x<52']],
+    focus: '雨下进河里的水桶放吊桥：开慢点',
+    sols: [['star/slab', '', 3], ['small/bar', '', 3], ['hook/box', '', 2]],
+    traps: [['circle/box', '', 'fail', 'x<62'], ['big/box', '', 'fail', 'x<62']],   // 桥没放下就到了河边，掉进河里（停在 55～61 米）
   },
   '4-5': {
     focus: '雨让车沉，车身要矮，还要带水',
@@ -144,7 +143,7 @@ function runJob(j) {
   return {
     win: !!r.win, time: +r.time.toFixed(2), stars: r.stars || 0, star3: !!r.star3, x: +s.phys.x().toFixed(1),
     ev: o.info.events.map(e => e.split('@')[0]), wet: !!s.wet, hit: !!s.hit, ink: +(r.ink || 0).toFixed(2), drops: r.rain || 0,
-    tank: r.tank || 0, kg: +o.info.maxKg.toFixed(2), ms: +o.info.ms.toFixed(3), steps: o.info.steps, maxP: o.info.maxParticles, log: o.log,
+    tank: r.tank || 0, resets: s.phys.car.resets, kg: +o.info.maxKg.toFixed(2), ms: +o.info.ms.toFixed(3), steps: o.info.steps, maxP: o.info.maxParticles, log: o.log,
   };
 }
 
@@ -159,6 +158,7 @@ function why(spec, r) {
     else if (c === 'wet') ok = r.wet;
     else if (c === '!wet') ok = !r.wet;
     else if (c === 'hit') ok = r.hit;
+    else if (c === 'flip') ok = r.resets > 0;
     else if (c.startsWith('ink>')) ok = r.ink > +c.slice(4);
     else if (c.startsWith('drops<')) ok = r.drops < +c.slice(6);
     else if (c.startsWith('kg>')) ok = r.kg > +c.slice(3);
@@ -229,10 +229,12 @@ async function main() {
       let three = false;
       sol.sols.forEach(([car, script, want], k) => {
         const rs = pick('sol', lv.id, k);
-        const ok = rs.every(r => r.win && r.stars >= want);
+        // 解法不许靠翻车：翻了以后自动扶正、再过去的不算干净的解法
+        const ok = rs.every(r => r.win && r.stars >= want && !r.resets);
         if (ok && want === 3) three = true;
         console.log('  ' + flag(ok, '解法 ' + pad(car, 15) + pad(script || '不用道具', 32) + ' 期望 ★' + want + '  实际 ★' + rs.map(r => r.err ? '?' : r.stars).join('/') + '  用时 ' + rs.map(r => (r.time || 0).toFixed(1)).join('/') + 's' +
-          '  墨 ' + rs[0].ink + ' 水 ' + rs.map(r => r.drops).join('/') + (rs.some(r => r.log && r.log.some(l => l.includes('没用成'))) ? ' 有道具没用成' : '')));
+          '  墨 ' + rs[0].ink + ' 水 ' + rs.map(r => r.drops).join('/') + (rs.some(r => r.log && r.log.some(l => l.includes('没用成'))) ? ' 有道具没用成' : '') +
+          (rs.some(r => r.resets) ? ' 翻车 ' + rs.map(r => r.resets).join('/') : '')));
       });
       console.log('  ' + flag(three, '有拿得到 ★★★ 的解法'));
       sol.traps.forEach(([car, script, expect, reason], k) => {
