@@ -151,6 +151,28 @@ function main() {
     expect(st.every(d => d && d.win && d.resets === 0), `${spec} 套着球滚上 1 米的台阶：${bf(st)}`);
     expect(p.concat(st).every(d => d && d.tilt < 45), `${spec} 在球里不翻（倾角 < 45°）`);
   }
+  // 车里装着水套球：水跟着车（不被甩出来），球不往上蹿（外壳不碰水；新刚体的 m_xf0 对上了），照样滚过坑
+  const wetBall = seed => {
+    seeded(seed);
+    const s = createSession(carDef('circle/cup/circle', pit3));
+    for (let i = 0; i < 30; i++) s.update(1 / 60);
+    s.phys.pour(0.8);
+    for (let i = 0; i < 30; i++) s.update(1 / 60);
+    const d0 = s.phys.weight().drops;
+    s.items.ball = 1;
+    if (!s.useBall()) return null;
+    let ymax = -1e9, dmin = d0;
+    for (let i = 0; i < 12 * 60 && s.state === 'play'; i++) {
+      s.update(1 / 60);
+      if (s.phys.car.ball) ymax = Math.max(ymax, s.phys.car.ball.body.getPosition().y);
+      if (i % 6 === 5 && s.phys.car.ball) dmin = Math.min(dmin, s.phys.weight().drops);
+    }
+    return { d0, dmin, hop: ymax - C.BALL_RADIUS, win: !!(s.result && s.result.win) };
+  };
+  const wet = SEEDS.map(wetBall);
+  expect(wet.every(d => d && d.d0 > 20 && d.hop < 0.3 && d.dmin > d.d0 * 0.6 && d.win),
+    `杯子车装着水套球：球不往上蹿、水留在车里、滚过 3 米的坑：${wet.map(d => d ? `${d.d0}→${d.dmin} 滴 蹿${d.hop.toFixed(2)}m ${d.win ? '过' : '没过'}` : '没套上').join(' / ')}`);
+
   const acc = spec => inBall(spec, flat, 3, 1).x2 - 3;
   const light = acc('small/bar/small'), heavy = acc('big/boat/big');
   expect(heavy > light + 1, `车越重球滚得越快：起步 2 秒 small/bar ${light.toFixed(1)} 米，big/boat ${heavy.toFixed(1)} 米`);

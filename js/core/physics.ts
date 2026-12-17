@@ -11,11 +11,11 @@
 //          加力（马达）、变大（轮子夹具放大重建）、喷射（往压力舱里注水，水从舱口冲出去，车被反冲往前）
 // 给机关（#19）用：world、ps（粒子系统）、ground（地面刚体），afterStep 里可以挂每步的回调。
 import '@box2d/particles/dist/particles/src';   // 给 b2World 加上粒子系统（要在建世界之前载入）
-import { b2BodyType, b2CircleShape, b2EdgeShape, b2MotorJointDef, b2LinearStiffness, b2PolygonShape, b2PrismaticJointDef, b2Vec2, b2WheelJointDef, b2World } from '@box2d/core';
+import { b2BodyType, b2CircleShape, b2ContactFilter, b2EdgeShape, b2MotorJointDef, b2LinearStiffness, b2PolygonShape, b2PrismaticJointDef, b2Vec2, b2WheelJointDef, b2World } from '@box2d/core';
 import type { b2Body, b2Fixture, b2Joint, b2PrismaticJoint, b2WheelJoint, XY } from '@box2d/core';
 import C = require('./config');
 import { BodyView } from './body-view';
-import { createFluid, particleArea, particleMass } from './fluid';
+import { createFluid, particleArea, particleMass, WATER } from './fluid';
 import type { Holder } from './fluid';
 import { mulberry32 } from './rng';
 import { SKILLS } from './skills';
@@ -102,6 +102,20 @@ function lowestY(b: b2Body) {
 
 export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: number }) {
   const world = b2World.Create({ x: 0, y: -G });
+  // @box2d/particles 新建刚体时，m_xf0（粒子防穿透用的“上一步刚体在哪”）是原点，不是刚体真正的位置。
+  // 新刚体的第一步，引擎就当它从原点一下扫到了这里，把旁边的水甩到几十米每秒（套球、重画零件、变大、水满后才建的浮桥都会碰上）。
+  // 建完马上对上。机关（props.ts）用的是同一个 world，一起管到
+  const createBody = world.CreateBody.bind(world);
+  world.CreateBody = (def) => { const b = createBody(def); b.m_xf0.Copy(b.GetTransform()); return b; };
+  // 粒子水跟形状碰不碰：只有球的外壳（实心圆）不碰水。车里接的水在实心圆里面，引擎会使劲把它往外推，
+  // 水在球心下面，被推向地面，反作用力就把球顶上天。外壳只管在地上、机关上滚；挡水和浮力靠里面那圈内壁（空心的环）。
+  // 粒子防穿透用的射线从圆里面出发不算碰到圆，所以车里的水留在车里，只被内壁拦住
+  let ballSkin: b2Fixture | null = null;
+  class WaterFilter extends b2ContactFilter {
+    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin; }
+    ShouldCollideParticleParticle() { return true; }
+  }
+  world.SetContactFilter(new WaterFilter());
   const rand = mulberry32(opt && opt.seed != null ? opt.seed : 1);
 
   // 地面：一段段单面边（从右往左走，法线朝上，带前后的“幽灵点”，跟链形一样不卡缝）。挨得太近的点合并。
@@ -277,12 +291,13 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     return true;
   }
 
-  // 把整辆车挪到 (x, 轮轴高度 wheelY) 并摆正：只改位置和角度（套球的时候用），速度不动
+  // 把整辆车挪到 (x, 轮轴高度 wheelY) 并摆正：只改位置和角度（套球的时候用），速度不动。车里接的水跟着挪
   function placeCar(x: number, wheelY: number) {
-    const axleY = car.body.shape.axleY * car.body.scale;
+    const axleY = car.body.shape.axleY * car.body.scale, water = fluid.grab(holder());
     car.body.b.SetTransformXY(x, wheelY - axleY, 0);
     car.front.b.SetTransformXY(x + C.AXLE_X, wheelY, car.front.b.GetAngle());
     car.rear.b.SetTransformXY(x - C.AXLE_X, wheelY, car.rear.b.GetAngle());
+    fluid.place(holder(), water);
   }
 
   // 四脚朝天太久：把车重建在当前位置上方（新刚体，静止）。车里的水留在原地
@@ -320,7 +335,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     const vel = car.body.b.GetLinearVelocity().Clone();
     placeCar(mx, cy - h);
     const b = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: { x: mx, y: cy }, linearVelocity: vel, angularVelocity: -vel.x / R });
-    b.CreateFixture({
+    ballSkin = b.CreateFixture({
       shape: new b2CircleShape(R), density: C.BALL_SKIN_MASS / (Math.PI * R * R), friction: C.BALL_FRICTION,
       filter: { categoryBits: CAT_BALL, maskBits: 0xffff & ~(CAT_CAR | CAT_SHELL) },
     });
@@ -355,6 +370,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     if (!car.ball) return;
     if (ballSteady) { world.DestroyJoint(ballSteady); ballSteady = null; }
     world.DestroyBody(car.ball.body.b);   // 挂车的关节跟着一起删
+    ballSkin = null;
     car.ball = null;
     car.ghost = false;
   }
@@ -420,7 +436,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     }
   }
 
-  const jetDef = { flags: 0, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0 };
+  const jetDef = { flags: WATER, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0 };
   function skillStep(kind: SkillKind, dt: number) {
     const e = car.effect!;
     if (!gadget) return;

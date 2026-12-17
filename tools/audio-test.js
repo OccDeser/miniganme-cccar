@@ -186,8 +186,10 @@ function main() {
 
   console.log('== 入水');
   // 第二关换成固定的水关，不受关卡调整影响
+  // 整关换掉（只留章节和编号）：原关卡的新手引导（teach）、机关、三星规则都不要
   const L1 = require('../js/core/levels.js')[1];
-  Object.assign(L1, { items: {}, timeLimit: 300, segments: [{ t: 'flat', len: 8 }, { t: 'water', w: 14, d: 1.2 }, { t: 'flat', len: 20 }] });
+  for (const k of Object.keys(L1)) if (!['chapter', 'index', 'id'].includes(k)) delete L1[k];
+  Object.assign(L1, { name: '入水', tip: '', start: {}, items: {}, targetTime: 99, timeLimit: 300, segments: [{ t: 'flat', len: 8 }, { t: 'water', w: 14, d: 1.2 }, { t: 'flat', len: 20 }] });
   G.go('play', { level: 1, picks: CAR }); T.toScene('play');
   T.expect(watchFor('splash', 60 * 30), '入水（轻重 ' + (heard('splash')[0] ? heard('splash')[0].arg.toFixed(2) : '?') + '）');
   T.step(120);

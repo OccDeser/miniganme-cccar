@@ -7,12 +7,13 @@
 // 粒子硬上限 PARTICLE_CAP：到了上限就不再发雨。
 import { b2BodyType, b2PolygonShape, b2Transform, b2Vec2 } from '@box2d/core';
 import type { b2Body, b2World } from '@box2d/core';
-import { b2ParticleFlag, b2ParticleGroupDef, b2ParticleSystemDef } from '@box2d/particles/dist/particles/src';
+import { b2ParticleGroupDef, b2ParticleSystemDef } from '@box2d/particles/dist/particles/src';
 import type { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
 import C = require('./config');
+import { WATER } from './water';
+export { WATER };
 import type { Pool, Pt, Shape, Terrain, View } from './types';
 
-const WATER = b2ParticleFlag.b2_waterParticle;
 const CLASSIFY_EVERY = 6;   // 每几步分类一次（改寿命会让引擎重排寿命表，别每步都改）
 
 /** 车身：分类时要用它的凹槽区（局部网格里的凹槽格）数“车里的水”，封闭区里的粒子是漏进去的 */
@@ -208,6 +209,19 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     for (let i = 0; i < n; i++) if (Math.hypot(pos[i].x - cx, pos[i].y - cy) < R && !(keep && kindAt(keep, pos[i].x, pos[i].y) === 3)) ps.DestroyParticle(i);
   }
 
+  // 车身要被瞬移（套球时抬高、摆正）：grab 先记下凹槽里每个水粒子在车身上的位置（车身局部坐标），
+  // 车挪完再 place 放回车身上同样的地方。只改位置，不加力；不然车底一下“插进”水里，把水挤飞、把车顶起来
+  function grab(h: Holder) {
+    const pos = ps.GetPositionBuffer(), n = ps.GetParticleCount(), out: number[] = [], b = h.body;
+    const lp = new b2Vec2();
+    for (let i = 0; i < n; i++) if (kindAt(h, pos[i].x, pos[i].y) === 3) { b.GetLocalPoint(pos[i], lp); out.push(i, lp.x, lp.y); }
+    return out;
+  }
+  function place(h: Holder, got: number[]) {
+    const pos = ps.GetPositionBuffer(), b = h.body;
+    for (let k = 0; k < got.length; k += 3) b.GetWorldPoint({ x: got[k + 1], y: got[k + 2] }, pos[got[k]]);
+  }
+
   // 往车身凹槽里倒水（工具、标定用）：凹槽格里按粒子间距铺，从低往高铺到 frac 成
   function pour(h: Holder, frac: number) {
     const sh = h.shape, g = sh.grid, stride = 0.75 * 2 * r, b = h.body;
@@ -246,7 +260,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   const liveAt = (x: number) => pools.some(o => o.live && x > o.pool.x0 && x < o.pool.x1);
 
   return {
-    ps, iterations, before, after, classify, feed, pour, clearInBody, clearInside, clearCircle, liveAt, kindAt,
+    ps, iterations, before, after, classify, feed, pour, grab, place, clearInBody, clearInside, clearCircle, liveAt, kindAt,
     held: () => held,          // 车身凹槽里的粒子数（每 CLASSIFY_EVERY 步更新）
     leaked: () => leaked,      // 漏进封闭气舱的粒子数（应该是 0，测试用）
     count: () => ps.GetParticleCount(),

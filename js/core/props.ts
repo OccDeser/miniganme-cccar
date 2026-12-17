@@ -59,7 +59,8 @@ import {
   b2DistanceJointDef, b2DistanceJoint,
 } from '@box2d/core';
 import type { XY } from '@box2d/core';
-import { b2ParticleSystem, b2ParticleFlag } from '@box2d/particles/dist/particles/src';
+import { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
+import { WATER } from './water';
 
 declare module '@box2d/core' {
   interface b2BodyUserDataMap { propTag: PropTag }
@@ -129,7 +130,6 @@ export const PROPS = {
 };
 const G = PROPS.G;
 const DYN = b2BodyType.b2_dynamicBody, STATIC = b2BodyType.b2_staticBody;
-const WATER = b2ParticleFlag.b2_waterParticle;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const rect = (x0: number, y0: number, x1: number, y1: number): Pt[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const rot = (x: number, y: number, a: number): Pt => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
