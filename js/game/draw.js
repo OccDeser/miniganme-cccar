@@ -1,6 +1,7 @@
 // 画图小工具
-const brush = require('./brush.js');
-const glyphs = require('../core/glyphs.js');
+const material = require('./material.js');
+const { simplify, rectify } = require('../core/shape.js');
+const C = require('../core/config.js');
 const SYS_FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
 // 字体分两种用途：body 正文、title 标题和按钮（书法字体）。
 // 素材加载完后 assets.js 调 setFonts({ body: 字体名, title: 字体名 })；没加载到就用系统字体
@@ -45,44 +46,115 @@ function text(ctx, s, x, y, size, color, align, bold, face) {
   ctx.fillText(s, x, y);
 }
 
-// 毛笔字贴图缓存：main.js 启动时传入离屏画布工厂和设备像素比；没有就每帧直接画（没有飞白和纸纹）
-let inkCache = null, inkDpr = 2;
+// 车的零件贴图缓存（白色工程原型，见 material.js）：main.js 启动时传入离屏画布工厂和设备像素比；
+// 没有就每帧直接画（平涂 + 轮廓，没有分方向的边光）
+let partCache = null, inkDpr = 2;
 function setInkCanvas(createCanvas, dpr) {
-  inkCache = createCanvas ? brush.createCache({ createCanvas }) : null;
+  partCache = createCanvas ? material.createCache({ createCanvas }) : null;
   inkDpr = dpr || 2;
 }
 
-// 画标准字形（毛笔字，见 brush.js）。strokes 为 0–1024 坐标（y 向下），放进以 (cx, cy) 为中心、边长 size 的方框；
-// width 是平均笔画宽
+// 界面里的字：0–1024 中线（y 向下）按 shape.js 造车身的同一套步骤（简化 → 规整）变成几何笔画，按指纹缓存。
+// weight：笔画多的字线条细一些（和车身的加粗倍数一样随段数减少），小字才不糊
+const uiGeoms = new Map();
+function glyphGeom(strokes) {
+  const key = material.strokesKey(strokes);
+  let g = uiGeoms.get(key);
+  if (g) return g;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of strokes) for (const p of s) {
+    if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+  }
+  const L = Math.max(x1 - x0, y1 - y0) || 1, u = L / C.BODY_SIZE;   // 换算成车身大小：1 米 = u 个字形单位
+  let segs = [], eps = 0.03 * u;
+  for (let tries = 0; tries < 6; tries++) {
+    segs = [];
+    for (const s of strokes) {
+      const r = simplify(s, eps);
+      for (let i = 1; i < r.length; i++) {
+        if (Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]) > 0.02 * u) segs.push([r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]]);
+      }
+      if (r.length === 2 && Math.hypot(r[1][0] - r[0][0], r[1][1] - r[0][1]) <= 0.02 * u) segs.push([r[0][0] - 0.03 * u, r[0][1], r[0][0] + 0.03 * u, r[0][1]]);
+    }
+    if (segs.length <= C.MAX_SEGMENTS) break;
+    eps *= 1.6;
+  }
+  const n = segs.length;
+  segs = rectify(segs, L);
+  const thick = Math.max(C.THICK_MIN, Math.min(C.THICK_MAX, C.THICK_MAX + 0.3 - C.THICK_SLOPE * n)) / C.THICK_MAX;
+  g = { lines: material.polylines(segs), weight: thick, n };
+  if (uiGeoms.size > 500) uiGeoms.delete(uiGeoms.keys().next().value);
+  uiGeoms.set(key, g);
+  return g;
+}
+
+// 画标准字形（界面用：部位卡、候选字、字帖）。strokes 为 0–1024 坐标（y 向下），放进以 (cx, cy) 为中心、边长 size 的方框；
+// 和车的零件同一套几何笔画，平涂 color、圆头、均匀线宽（width 是笔画多少的字的平均宽度）
 function glyph(ctx, strokes, cx, cy, size, color, width) {
   if (!strokes) return;
   color = color || COLOR.ink; width = width || Math.max(2, size * 0.08);
-  if (inkCache) {
-    const T = brush.tier(size * inkDpr), e = inkCache.glyph(strokes, T, color, { width: width * T / size });
-    if (e) { const f = size / T; ctx.drawImage(e.canvas, cx - e.ax * f, cy - e.ay * f, e.w * f, e.h * f); return; }
-  }
-  brush.drawGlyph(ctx, strokes, cx, cy, size, color, { width, px: 1 / inkDpr });
+  const g = glyphGeom(strokes), k = size / 1024;
+  material.drawFlat(ctx, g.lines, cx - 512 * k, cy - 450 * k, k, color, Math.max(1, width * (0.3 + 0.8 * g.weight)));
 }
 
-// 画 shape.js 生成的字形（毛笔字，米为单位、y 向上）：放在屏幕 (x, y)，每米 k 像素，转 angle 弧度，再放大 s 倍。
-// 平均笔画宽和物理的 shape.th × 2 一致
-const rawOf = shape => () => glyphs.strokesOf(shape.char);
-function drawShape(ctx, shape, x, y, k, angle, color, s) {
-  s = s || 1; color = color || COLOR.ink;
-  if (inkCache) {
-    // 贴图按 s ≥ 1 的尺寸档做：换字时从小长大的那几帧直接缩小，不用每帧生成
-    const dens = brush.tier(k * Math.max(1, s) * inkDpr), e = inkCache.shape(shape, dens, color, { raw: rawOf(shape) });
-    if (e) {
-      const f = k * s / dens;
-      ctx.save(); ctx.translate(x, y); ctx.rotate(-(angle || 0)); ctx.scale(f, f);
-      ctx.drawImage(e.canvas, -e.ox, -e.oy);
-      ctx.restore();
-      return;
-    }
-  }
-  brush.drawShape(ctx, shape, x, y, k * s, angle, color, { raw: rawOf(shape), px: 1 / inkDpr });
+// 画 shape.js 生成的零件（米、y 向上）：放在屏幕 (x, y)，每米 k 像素，转 angle 弧度，再放大 s 倍。
+// 白色工程原型材质，画出来的就是碰撞的形状（笔画宽 = shape.th × 2）；光固定在左上，不跟着零件转。
+// color 不再用（零件都是白的），留着兼容。opt.shadow false 不画阴影；opt.hub false 不画轮毂盖
+function partOf(shape, k, s) {
+  return partCache ? partCache.part(shape, material.tier(k * Math.max(1, s) * inkDpr)) : null;
 }
-const inkStats = () => (inkCache ? inkCache.stats() : null);
+function drawShape(ctx, shape, x, y, k, angle, color, s, opt) {
+  s = s || 1;
+  const e = partOf(shape, k, s);
+  if (e) material.drawPart(ctx, e, shape, x, y, k * s, angle, opt);
+  else material.drawDirect(ctx, shape, x, y, k * s, angle, opt);
+}
+// 只画零件的阴影（落在右下）
+function drawShapeShadow(ctx, shape, x, y, k, angle, s) {
+  s = s || 1;
+  const e = partOf(shape, k, s);
+  if (e) material.drawShadow(ctx, e, x, y, k * s, angle);
+}
+// 轮毂盖（轮子的 shape，放在轮心）
+function drawHub(ctx, shape, x, y, k, angle, s) {
+  material.drawHub(ctx, x, y, material.geometry(shape).hubR * k * (s || 1), angle);
+}
+// 车身到两个轮轴的连接件（物理里没有，纯装饰）：从轮轴连到车身笔画上最近的点，短短一截，
+// 不画物理里没有的悬挂高度差。(x, y) 车身原点的屏幕位置，s 车身缩放（换零件时从小长大，轮轴位置不变）
+function drawLinks(ctx, body, x, y, k, angle, s) {
+  s = s || 1;
+  for (const sign of [-1, 1]) {
+    const ax = sign * C.AXLE_X, ay = body.axleY, p = material.linkAnchor(body, ax / s, ay / s);
+    material.drawLink(ctx, x, y, k, angle, p[0] * s, p[1] * s, ax, ay);
+  }
+}
+// 整车：先画三个零件的阴影，再画连接件、后轮、车身、前轮，最后两个轮毂盖（轮轴在最外面）。
+// parts：{ rear, body, front }，每个 { shape, x, y, angle, s }（屏幕坐标，s 缩放默认 1），k 每米像素。
+// opt.beforeBody(ctx)：画车身之前调（比赛里先画车身接到的水，笔画盖在上面）
+const PLAIN_PART = { shadow: false, hub: false };
+function drawCar(ctx, k, parts, opt) {
+  const list = [parts.rear, parts.body, parts.front].filter(p => p && p.shape);
+  for (const p of list) drawShapeShadow(ctx, p.shape, p.x, p.y, k, p.angle, p.s);
+  const b = parts.body && parts.body.shape ? parts.body : null;
+  if (b) drawLinks(ctx, b.shape, b.x, b.y, k, b.angle, b.s);
+  const one = p => { if (p && p.shape) drawShape(ctx, p.shape, p.x, p.y, k, p.angle, null, p.s, PLAIN_PART); };
+  one(parts.rear);
+  if (opt && opt.beforeBody) opt.beforeBody(ctx);
+  one(b);
+  one(parts.front);
+  for (const p of [parts.rear, parts.front]) if (p && p.shape) drawHub(ctx, p.shape, p.x, p.y, k, p.angle, p.s);
+}
+// 零件缩略图：把一个零件（shape）画进方框 (x, y, w, h)，部位卡、图纸列表用。
+// 默认平涂（opt.color，默认正文白；opt.minWidth 最细线宽；opt.outline 描边色；轮子画出黄色轮心）；
+// opt.material true 用和比赛里一样的材质画（大一点的框才值得，默认不带阴影，opt.shadow true 带）
+function drawPartThumb(ctx, shape, x, y, w, h, opt) {
+  if (!shape) return;
+  opt = opt || {};
+  if (!opt.material) { material.drawThumb(ctx, shape, x, y, w, h, opt); return; }
+  const f = material.thumbFit(shape, x, y, w, h, opt.pad);
+  drawShape(ctx, shape, f.x, f.y, f.k, 0, null, 1, { shadow: opt.shadow === true });
+}
+const inkStats = () => (partCache ? partCache.stats() : null);
 
 function button(ctx, b, label, opt) {
   opt = opt || {};
@@ -95,4 +167,4 @@ function button(ctx, b, label, opt) {
 
 const hit = (b, x, y) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 
-module.exports = { COLOR, font, setFonts, hasFont, roundRect, text, glyph, drawShape, setInkCanvas, inkStats, button, hit };
+module.exports = { COLOR, font, setFonts, hasFont, roundRect, text, glyph, glyphGeom, drawShape, drawShapeShadow, drawHub, drawLinks, drawCar, drawPartThumb, setInkCanvas, inkStats, button, hit };

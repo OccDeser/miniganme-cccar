@@ -5,6 +5,9 @@
 // 没有贴图（G 没给、或者图没载入）时也能画，只是朴素：纯色远山、纯色地面。
 const { COLOR, text, drawShape, roundRect } = require('./draw.js');
 const { SKILLS, ITEMS } = require('../core/skills.js');
+// 画车（白色工程原型，见 material.js）
+const { drawCar, font } = require('./draw.js');
+const C = require('../core/config.js');
 
 let MAN = null;
 try { MAN = require('../../assets/world/world.json'); } catch (e) { MAN = null; }
@@ -375,73 +378,225 @@ function createWorldView(G) {
   }
 
   // ---------- 车、球、技能 ----------
-  // held：凹槽里的水（session.phys.waterShapes() 给的世界坐标多边形），先画水，笔画盖在上面
-  function drawPart(ctx, part, color, held) {
-    const b = part.body, p = b.getPosition(), sh = part.shape, s = part.scale;
-    if (held && held.length) {
-      ctx.save();
-      for (const w of held) {
-        ctx.beginPath();
-        for (let i = 0; i < w.poly.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, sx(w.poly[i]), sy(w.poly[i + 1]));
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(70,130,190,0.78)';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(sx(w.line[0]), sy(w.line[1])); ctx.lineTo(sx(w.line[2]), sy(w.line[3]));
-        ctx.strokeStyle = 'rgba(30,80,140,0.95)'; ctx.lineWidth = Math.max(1.5, 0.05 * k); ctx.stroke();
-      }
-      ctx.restore();
-    }
-    drawShape(ctx, sh, sx(p.x), sy(p.y), k, b.getAngle(), color, s);
-    if (part.role === 'wheel') {
-      ctx.fillStyle = COLOR.paper;
-      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 0.09 * k * s, 0, Math.PI * 2); ctx.fill();
-      ctx.lineWidth = Math.max(1, 0.04 * k); ctx.strokeStyle = COLOR.ink; ctx.stroke();
-    }
-  }
-  function drawBall(ctx, ball) {
-    const p = ball.body.getPosition(), a = ball.body.getAngle(), r = ball.R * k;
-    const x = sx(p.x), y = sy(p.y);
+  // 零件是白色工程原型（draw.js 的 drawCar、material.js）：光固定在左上，阴影落在右下
+  const WHITE = '#F2F4F7', YELLOW = '#F2C230';
+  const L2S = (b, lx, ly) => {   // 刚体局部（米，y 向上）→ 屏幕
+    const p = b.getPosition(), a = b.getAngle(), c = Math.cos(a), s = Math.sin(a);
+    return [sx(p.x + lx * c - ly * s), sy(p.y + lx * s + ly * c)];
+  };
+
+  // 车身凹槽里接到的水（session.phys.waterShapes() 给的世界坐标多边形）：水下偏青，水面一道亮线
+  function drawHeld(ctx, held) {
     ctx.save();
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(200,222,226,0.22)'; ctx.fill();
-    ctx.lineWidth = Math.max(2, 0.07 * k); ctx.strokeStyle = 'rgba(40,60,70,0.8)'; ctx.stroke();
-    // 球面上的几道弧，跟着球转，看得出在滚
-    ctx.lineWidth = Math.max(1.5, 0.05 * k); ctx.strokeStyle = 'rgba(40,60,70,0.35)';
-    for (let i = 0; i < 6; i++) {
-      const b0 = -a + i * Math.PI / 3;
-      ctx.beginPath(); ctx.arc(x, y, r * 0.9, b0, b0 + 0.45); ctx.stroke();
+    for (const w of held) {
+      ctx.beginPath();
+      for (let i = 0; i < w.poly.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, sx(w.poly[i]), sy(w.poly[i + 1]));
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(52,128,150,0.8)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sx(w.line[0]), sy(w.line[1])); ctx.lineTo(sx(w.line[2]), sy(w.line[3]));
+      ctx.strokeStyle = 'rgba(214,240,246,0.95)'; ctx.lineWidth = Math.max(1.2, 0.035 * k); ctx.stroke();
     }
-    ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.4, r * 0.22, Math.PI * 1.1, Math.PI * 1.7);
-    ctx.lineWidth = Math.max(2, 0.1 * k); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.stroke();
     ctx.restore();
   }
-  // 技能生效时的效果：速度线、风线、浮舟的水纹、稳重的影子，加上技能名
-  function drawSkill(ctx, car) {
+
+  // 整车：技能效果（在车后面）→ 阴影、连接件、后轮、接到的水（先画水，笔画盖在上面）、车身、前轮、轮毂盖 → 套着的球 → 技能标签
+  function drawPart(ctx, session) {
+    const car = session.phys.car, held = car.water > 0 ? session.phys.waterShapes() : null;
+    const pose = part => { const b = part.body, p = b.getPosition(); return { shape: part.shape, x: sx(p.x), y: sy(p.y), angle: b.getAngle(), s: part.scale }; };
+    drawSkill(ctx, car, session);
+    drawCar(ctx, k, { rear: pose(car.rear), body: pose(car.body), front: pose(car.front) },
+      held && held.length ? { beforeBody: c => drawHeld(c, held) } : null);
+    if (car.ball) drawBall(ctx, car.ball);
+    drawSkillTag(ctx, car);
+  }
+
+  // 透明聚碳酸酯滚球：几乎透明的壳（边上厚、泛一点青灰），细描边，左上一道高光（不跟着转），
+  // 一圈斜着看的接缝和一排通气孔跟着球转，看得出在滚。画在车上面，车透出来
+  function drawBall(ctx, ball) {
+    const p = ball.body.getPosition(), a = ball.body.getAngle(), r = ball.R * k;
+    ctx.save();
+    ctx.translate(sx(p.x), sy(p.y));
+    const key = 'ball:' + Math.round(r);
+    if (!cache[key]) {
+      const g = ctx.createRadialGradient(-r * 0.18, -r * 0.22, r * 0.15, 0, 0, r);
+      g.addColorStop(0, 'rgba(210,230,240,0.02)'); g.addColorStop(0.72, 'rgba(200,222,236,0.07)');
+      g.addColorStop(0.93, 'rgba(190,216,232,0.2)'); g.addColorStop(1, 'rgba(225,240,250,0.32)');
+      cache[key] = g;
+    }
+    ctx.fillStyle = cache[key];
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    // 背光的右下，壳看起来厚一点
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(2, 0.09 * k); ctx.strokeStyle = 'rgba(16,26,38,0.2)';
+    ctx.beginPath(); ctx.arc(0, 0, r - ctx.lineWidth / 2, -0.15, Math.PI * 0.72); ctx.stroke();
+    ctx.lineWidth = Math.max(1, 0.028 * k); ctx.strokeStyle = 'rgba(236,244,250,0.62)';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+    // 接缝：一圈赤道斜着看是个扁椭圆，跟着球转；通气孔排在接缝上
+    ctx.save(); ctx.rotate(-a); ctx.scale(1, 0.3);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.985, 0, Math.PI * 2);
+    ctx.restore();
+    ctx.lineWidth = Math.max(1, 0.022 * k); ctx.strokeStyle = 'rgba(236,244,250,0.3)'; ctx.stroke();
+    ctx.beginPath();
+    const ca = Math.cos(-a), sa = Math.sin(-a), hr = Math.max(1, 0.045 * k);
+    for (let i = 0; i < 10; i++) {
+      const t = (i + 0.5) / 10 * Math.PI * 2, ex = Math.cos(t) * r * 0.86, ey = Math.sin(t) * r * 0.86 * 0.3;
+      if (Math.sin(t) < 0) continue;   // 只画朝着我们的半圈
+      const X = ex * ca - ey * sa, Y = ex * sa + ey * ca;
+      ctx.moveTo(X + hr, Y); ctx.arc(X, Y, hr, 0, Math.PI * 2);
+    }
+    ctx.strokeStyle = 'rgba(236,244,250,0.38)'; ctx.stroke();
+    // 高光：左上一道弧 + 一小段；右下一道很淡的反光
+    ctx.lineWidth = Math.max(2, 0.075 * k); ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.88, Math.PI * 1.1, Math.PI * 1.36); ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 0.04 * k); ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.88, Math.PI * 1.42, Math.PI * 1.47); ctx.stroke();
+    ctx.lineWidth = Math.max(1, 0.03 * k); ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.9, Math.PI * 0.12, Math.PI * 0.32); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 技能效果：试车场里的实验装置，克制，不卡通。画在车后面（车盖住装置的根部）
+  //   冲刺：车尾一个喷口往后喷（白热的芯 + 安全黄的焰，带点闪），车后几道很淡的气流线
+  //   飞行：车身底下两个升力喷口往下喷冷气（淡青白）
+  //   弹跳：车身底下弹出一根黄色螺旋弹簧，脚下一块钢底板，弹完收回
+  //   浮舟：泡在水里时车尾冒气泡，水面上拖两道白色尾迹
+  //   稳重：车身上方三道往下压的白色折线（下压力，方向跟着重力，不跟着车转）
+  //   变大：前轮旁边一条白色尺寸线，标出轮子直径
+  const HALO = 'rgba(10,14,20,0.3)';   // 白色标注线下面垫的深色描边：背景亮的时候也看得清
+  function drawSkill(ctx, car, session) {
     const e = car.effect;
     if (!e || e.kind === 'ball') return;
-    const b = car.body.body, p = b.getPosition(), x = sx(p.x), y = sy(p.y);
+    const part = car.body, b = part.body, sh = part.shape, s = part.scale || 1, bb = sh.bbox;
+    const p = b.getPosition(), u = 1 - e.t / e.total, fade = Math.min(1, e.t / 0.3, (e.total - e.t) / 0.15 + 0.2);
+    const lw = px => px / k;   // 车身局部坐标里的线宽
     ctx.save();
-    if (e.kind === 'dash' || e.kind === 'fly') {
-      const im = img('streak');
-      ctx.strokeStyle = e.kind === 'dash' ? 'rgba(168,50,42,0.55)' : 'rgba(40,50,60,0.45)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 5; i++) {
-        const yy = y + (i - 2) * 0.35 * k, len = (0.8 + ((t * 7 + i * 1.7) % 1)) * k;
-        if (im) { ctx.globalAlpha = 0.8; ctx.drawImage(im, x - 1.8 * k - len * 1.5, yy - 3, len * 1.5, 6); ctx.globalAlpha = 1; }
-        else { ctx.beginPath(); ctx.moveTo(x - 1.8 * k, yy); ctx.lineTo(x - 1.8 * k - len, yy); ctx.stroke(); }
+    ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+    const local = () => { const a = b.getAngle(); ctx.translate(sx(p.x), sy(p.y)); ctx.rotate(-a); ctx.scale(k, -k); };
+    const nozzle = (x, y, ang, r) => {   // 一个钢喷口（车身局部，朝 ang 方向）
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+      ctx.fillStyle = '#5B6169';
+      ctx.beginPath(); ctx.moveTo(-0.05, -r * 0.7); ctx.lineTo(0.16, -r); ctx.lineTo(0.16, r); ctx.lineTo(-0.05, r * 0.7); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#9AA1AA'; ctx.fillRect(0.12, -r, 0.04, r * 2);
+      ctx.restore();
+    };
+    const plume = (x, y, ang, len, r, core, edge) => {   // 一束喷流：从 (x, y) 朝 ang 方向，长 len，根部半宽 r
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+      const g = ctx.createLinearGradient(0, 0, len, 0);
+      g.addColorStop(0, edge[0]); g.addColorStop(0.45, edge[1]); g.addColorStop(1, edge[2]);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(0, r); ctx.quadraticCurveTo(len * 0.45, r * 1.25, len, 0); ctx.quadraticCurveTo(len * 0.45, -r * 1.25, 0, -r); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = core;
+      ctx.beginPath(); ctx.moveTo(0, r * 0.5); ctx.quadraticCurveTo(len * 0.2, r * 0.55, len * 0.42, 0); ctx.quadraticCurveTo(len * 0.2, -r * 0.55, 0, -r * 0.5); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    };
+    if (e.kind === 'dash') {
+      ctx.save(); local();
+      const x0 = bb.x0 * s + 0.05, y0 = sh.axleY * s + 0.32, len = 1.05 + 0.16 * Math.sin(t * 47) + 0.1 * Math.sin(t * 83 + 1);
+      plume(x0 - 0.16, y0, Math.PI, len, 0.13, 'rgba(255,250,236,0.95)', ['rgba(255,236,170,0.95)', 'rgba(242,194,48,0.6)', 'rgba(242,140,48,0)']);
+      nozzle(x0, y0, Math.PI, 0.13);
+      ctx.restore();
+      // 气流线（世界水平方向）
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const yy = sy(p.y) + (i - 1.5) * 0.42 * k, ph = (t * 3.1 + i * 0.37) % 1, x1 = sx(p.x) - (1.9 + ph * 1.2) * k;
+        ctx.moveTo(x1, yy); ctx.lineTo(x1 - (0.6 + 0.5 * ((i * 0.61) % 1)) * k, yy);
       }
-    }
-    if (e.kind === 'steady') { ctx.fillStyle = 'rgba(31,29,26,0.18)'; ctx.fillRect(x - 2.2 * k, y + 1.4 * k, 4.4 * k, 0.3 * k); }
-    if (e.kind === 'float' && car.submerged > 0) {
-      ctx.strokeStyle = 'rgba(40,60,70,0.6)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(10,14,20,0.12)'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.strokeStyle = 'rgba(242,244,247,0.45)'; ctx.lineWidth = 1.2; ctx.stroke();
+    } else if (e.kind === 'fly') {
+      ctx.save(); local();
+      const hw = Math.min(0.62, (bb.x1 - bb.x0) * s * 0.28), y0 = bb.y0 * s + sh.th * s;
+      for (const xx of [-hw, hw]) {
+        const len = 0.8 + 0.12 * Math.sin(t * 39 + xx * 5);
+        plume(xx, y0 - 0.1, -Math.PI / 2, len, 0.11, 'rgba(240,248,255,0.85)', ['rgba(220,238,255,0.75)', 'rgba(170,205,240,0.35)', 'rgba(150,190,235,0)']);
+        nozzle(xx, y0 + 0.02, -Math.PI / 2, 0.11);
+      }
+      ctx.restore();
+    } else if (e.kind === 'jump') {
+      ctx.save(); local();
+      const out = Math.sin(Math.min(1, u * 2.6) * Math.PI / 2) * (u > 0.6 ? Math.max(0, 1 - (u - 0.6) / 0.4) : 1);
+      const top = bb.y0 * s + sh.th * s, L = 0.2 + 1.0 * out, n = 7, w = 0.17;
+      ctx.beginPath(); ctx.moveTo(0, top);
+      for (let i = 1; i <= n * 2; i++) ctx.lineTo((i % 2 ? w : -w) * (i === n * 2 ? 0 : 1), top - L * i / (n * 2));
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.strokeStyle = '#2A2D33'; ctx.lineWidth = 0.085; ctx.stroke();
+      ctx.strokeStyle = YELLOW; ctx.lineWidth = 0.05; ctx.stroke();
+      ctx.fillStyle = '#5B6169'; ctx.fillRect(-0.3, top - L - 0.07, 0.6, 0.07);
+      ctx.fillStyle = '#9AA1AA'; ctx.fillRect(-0.3, top - L - 0.012, 0.6, 0.012);
+      ctx.restore();
+    } else if (e.kind === 'float' && car.submerged > 0) {
+      const pool = session.terrain.poolAt(p.x);
+      // 气泡：车尾水下，往后上方飘（只画在水面以下）
+      ctx.save();
+      if (pool) { ctx.beginPath(); ctx.rect(sx(pool.x0), sy(pool.level), sx(pool.x1) - sx(pool.x0), sy(pool.bottom) - sy(pool.level) + k); ctx.clip(); }
+      local();
+      ctx.strokeStyle = 'rgba(230,245,250,0.7)'; ctx.lineWidth = lw(1.2);
+      ctx.beginPath();
+      for (let i = 0; i < 7; i++) {
+        const ph = (t * 1.4 + i / 7) % 1, r = 0.035 + 0.035 * ((i * 0.37) % 1);
+        const x = bb.x0 * s - 0.1 - ph * 1.1, y = sh.axleY * s + 0.1 + ph * 0.5 + 0.08 * Math.sin(t * 6 + i);
+        ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+      ctx.restore();
+      if (pool) {
+        // 尾迹：从车尾往后拖，不拖出水面以外
+        const xr = Math.max(pool.x0, Math.min(pool.x1, p.x + bb.x0 * s)), X = sx(xr), Y = sy(pool.level);
+        ctx.strokeStyle = 'rgba(242,248,250,0.55)'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (const [dy, l] of [[-0.05, 2.4], [0.09, 1.6]]) {
+          const ll = Math.min(l, xr - pool.x0);
+          if (ll > 0.1) { ctx.moveTo(X, Y + dy * k); ctx.lineTo(X - ll * k, Y + dy * k * (1 + 1.2 * ll / l)); }
+        }
+        ctx.stroke();
+      }
+    } else if (e.kind === 'steady') {
+      const top = Math.min(...[bb.x0, bb.x1].map(x => L2S(b, x * s, bb.y1 * s)[1])) - 0.35 * k;
+      const lwS = Math.max(1.5, 0.05 * k);
+      ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
       for (let i = 0; i < 3; i++) {
-        const rr = ((t * 1.5 + i / 3) % 1) * 1.5 * k;
-        ctx.beginPath(); ctx.arc(x - 1.5 * k, y + 0.8 * k, rr, Math.PI * 0.9, Math.PI * 1.1); ctx.stroke();
+        const ph = (t * 1.2 + i * 0.33) % 1, X = sx(p.x) + (i - 1) * 0.9 * k, Y = top - (0.5 - ph * 0.4) * k, w = 0.2 * k;
+        ctx.globalAlpha = Math.max(0, Math.min(1, fade)) * 0.8 * Math.sin(ph * Math.PI);
+        ctx.beginPath(); ctx.moveTo(X - w, Y - w * 0.7); ctx.lineTo(X, Y); ctx.lineTo(X + w, Y - w * 0.7);
+        ctx.strokeStyle = HALO; ctx.lineWidth = lwS + 2; ctx.stroke();
+        ctx.strokeStyle = WHITE; ctx.lineWidth = lwS; ctx.stroke();
       }
+    } else if (e.kind === 'grow') {
+      const f = car.front, fp = f.body.getPosition(), R = C.WHEEL_RADIUS * (f.scale || 1);
+      const X = sx(fp.x + R + 0.35), y0 = sy(fp.y + R), y1 = sy(fp.y - R), tk = 0.12 * k;
+      ctx.beginPath();
+      ctx.moveTo(X, y0); ctx.lineTo(X, y1);
+      ctx.moveTo(X - tk, y0); ctx.lineTo(sx(fp.x + 0.15), y0); ctx.moveTo(X - tk, y1); ctx.lineTo(sx(fp.x + 0.15), y1);
+      ctx.strokeStyle = HALO; ctx.lineWidth = 3; ctx.stroke();
+      ctx.strokeStyle = 'rgba(242,244,247,0.9)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(X, y0); ctx.lineTo(X - 3, y0 + 7); ctx.lineTo(X + 3, y0 + 7); ctx.closePath();
+      ctx.moveTo(X, y1); ctx.lineTo(X - 3, y1 - 7); ctx.lineTo(X + 3, y1 - 7); ctx.closePath();
+      ctx.fillStyle = 'rgba(242,244,247,0.9)'; ctx.fill();
+      ctx.shadowColor = 'rgba(10,14,20,0.75)'; ctx.shadowBlur = 3;
+      text(ctx, 'Ø ' + (R * 2).toFixed(1) + ' m', X + 6, (y0 + y1) / 2, 11, 'rgba(242,244,247,0.95)', 'left', true);
+      ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0;
     }
-    const s = SKILLS[e.kind];
-    if (s) text(ctx, s.name, x, y - 2 * k, Math.max(13, 0.45 * k), COLOR.red, 'center', true);
+    ctx.restore();
+  }
+  // 技能标签：车上方，技能名（安全黄）+ 剩余时间条，烟熏玻璃底
+  function drawSkillTag(ctx, car) {
+    const e = car.effect;
+    if (!e || e.kind === 'ball') return;
+    const sk = SKILLS[e.kind];
+    if (!sk) return;
+    const p = car.body.body.getPosition(), x = sx(p.x), y = sy(p.y) - 2.3 * k;
+    ctx.save();
+    ctx.font = font(12, true);
+    const w = Math.max(44, ctx.measureText(sk.name).width + 18), h = 22;
+    roundRect(ctx, x - w / 2, y - h / 2, w, h, 5);
+    ctx.fillStyle = 'rgba(18,24,36,0.72)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
+    text(ctx, sk.name, x, y - 1.5, 12, YELLOW, 'center', true);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x - w / 2 + 6, y + h / 2 - 4, w - 12, 1.5);
+    ctx.fillStyle = YELLOW; ctx.fillRect(x - w / 2 + 6, y + h / 2 - 4, (w - 12) * Math.max(0, e.t / e.total), 1.5);
     ctx.restore();
   }
 
@@ -528,12 +683,8 @@ function createWorldView(G) {
     drawMarkers(ctx, tr, v);
     drawPickups(ctx, tr, v);
 
-    // 车：后轮、车身、前轮
-    drawSkill(ctx, car);
-    drawPart(ctx, car.rear, COLOR.red);
-    drawPart(ctx, car.body, COLOR.ink, car.water > 0 ? session.phys.waterShapes() : null);
-    drawPart(ctx, car.front, COLOR.red);
-    if (car.ball) drawBall(ctx, car.ball);
+    // 车：技能效果、整车、套着的球、技能标签
+    drawPart(ctx, session);
 
     // 水盖在车上面
     drawWater(ctx, th, tr, v, session.time);

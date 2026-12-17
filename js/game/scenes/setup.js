@@ -7,6 +7,7 @@ const { buildShape } = require('../../core/shape.js');
 const { buildTerrain } = require('../../core/terrain.js');
 const C = require('../../core/config.js');
 const { COLOR, text, glyph, drawShape, roundRect, hit } = require('../draw.js');
+const { drawCar } = require('../draw.js');
 const { TINT, levelTitle, btn, panel, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow } = require('../ui.js');
 const { createPad } = require('../pad.js');
 const { runOf, again } = require('../modes.js');
@@ -127,9 +128,12 @@ module.exports = function createSetup(G) {
     ctx.beginPath(); ctx.moveTo(pv.x + 12, gy); ctx.lineTo(pv.x + pv.w - 12, gy); ctx.stroke();
     const bs = buildShape(picks.body, 'body'), fs = buildShape(picks.front, 'wheel'), rs = buildShape(picks.rear, 'wheel');
     const wy = gy - C.WHEEL_RADIUS * k;
-    if (rs) drawShape(ctx, rs, cx - C.AXLE_X * k, wy, k, 0, COLOR.red);
-    if (bs) drawShape(ctx, bs, cx, wy + (bs.axleY) * k, k, 0, COLOR.ink);
-    if (fs) drawShape(ctx, fs, cx + C.AXLE_X * k, wy, k, 0, COLOR.red);
+    // 整车（白色工程原型）：阴影、连接件、三个零件、轮毂盖
+    drawCar(ctx, k, {
+      rear: rs && { shape: rs, x: cx - C.AXLE_X * k, y: wy, angle: 0 },
+      body: bs && { shape: bs, x: cx, y: wy + bs.axleY * k, angle: 0 },
+      front: fs && { shape: fs, x: cx + C.AXLE_X * k, y: wy, angle: 0 },
+    });
     text(ctx, '车身「' + picks.body + '」' + bodyTraits(picks.body), pv.x + 10, pv.y + 13, 11, COLOR.inkSoft, 'left');
   }
 
