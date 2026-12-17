@@ -10,12 +10,19 @@ function createRain(terrain, phys, rng) {
   let acc = 0, caught = 0;
   const vx = -1.2;      // 微微斜着落
 
-  function cellKind(part, wx, wy) {
-    const b = part.body, sh = part.shape, s = part.scale, g = sh.grid;
-    const p = b.getPosition(), a = b.getAngle(), c = Math.cos(a), sn = Math.sin(a);
-    const dx = wx - p.x, dy = wy - p.y;
+  // 车身的位置和角度在一帧里不变，每帧算一次（以前每滴雨每小步都算一遍 cos、sin）
+  const T = { px: 0, py: 0, c: 1, sn: 0, s: 1, g: null, cell: 1 };
+  function frameTransform(part) {
+    const b = part.body, p = b.getPosition(), a = b.getAngle();
+    T.px = p.x; T.py = p.y; T.c = Math.cos(a); T.sn = Math.sin(a); T.s = part.scale; T.g = part.shape.grid; T.cell = part.shape.cell;
+  }
+
+  // 世界坐标的点落在车身哪种格子里
+  function cellKind(wx, wy) {
+    const g = T.g, c = T.c, sn = T.sn, s = T.s;
+    const dx = wx - T.px, dy = wy - T.py;
     const lx = (c * dx + sn * dy) / s, ly = (-sn * dx + c * dy) / s;
-    const i = Math.floor((lx - g.x0) / sh.cell), j = Math.floor((ly - g.y0) / sh.cell);
+    const i = Math.floor((lx - g.x0) / T.cell), j = Math.floor((ly - g.y0) / T.cell);
     if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return 0;
     return g.kind[j * g.nx + i];
   }
@@ -35,18 +42,18 @@ function createRain(terrain, phys, rng) {
     const car = phys.car, body = car.body;
     const cap = capacityAt(body.shape, body.body.getAngle()) * body.scale * body.scale;
     const half = C.RAIN_SPEED * dt / 2;
+    const ball = car.ball, bc = ball ? ball.body.getPosition() : null;
+    if (!ball) frameTransform(body);
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
       let hit = false;
       // 一帧走两小步，免得穿过细笔画
       for (let k = 0; k < 2 && !hit; k++) {
         d.y -= half; d.x += vx * dt / 2;
-        const ball = car.ball;
         if (ball) {
-          const c = ball.body.getPosition();
-          if (Math.hypot(d.x - c.x, d.y - c.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
+          if (Math.hypot(d.x - bc.x, d.y - bc.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
         }
-        const kind = ball ? 0 : cellKind(body, d.x, d.y);
+        const kind = ball ? 0 : cellKind(d.x, d.y);
         if (kind === 3) {
           if (car.water + C.DROP_VOLUME <= cap) { car.water += C.DROP_VOLUME; caught++; }
           hit = true;

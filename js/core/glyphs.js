@@ -44,7 +44,31 @@ function strokes(i) {
   return out;
 }
 
+// 摊平的笔画，写进 F（复用的缓冲区 { xs, ys, st, n }），给识别器预处理用，不建小数组。
+// 和 recognizer.js 的 flatten 一样：去掉相邻的重复点，单点笔画补成很短的一笔
+function flat(i, F) {
+  let p = offsets[i];
+  const ns = bytes[p++], xs = F.xs, ys = F.ys, st = F.st;
+  st.length = 0;
+  let k = 0;
+  for (let s = 0; s < ns; s++) {
+    const np = bytes[p++], k0 = k;
+    for (let j = 0; j < np; j++, p += 2) {
+      const x = bytes[p] * 4, y = bytes[p + 1] * 4;
+      if (k > k0 && x === xs[k - 1] && y === ys[k - 1]) continue;
+      xs[k] = x; ys[k] = y; k++;
+    }
+    if (k === k0) continue;
+    if (k - k0 === 1) { xs[k] = xs[k - 1] + 1e-3; ys[k] = ys[k - 1]; k++; }
+    st.push(k0);
+  }
+  st.push(k);
+  F.n = k;
+  return F;
+}
+
 module.exports = {
+  flat,
   count: chars.length,
   level1: RAW.level1,
   char: i => chars[i],
