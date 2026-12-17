@@ -8,12 +8,14 @@
 //   icon(ctx, name, x, y, size, opt)   图标，(x, y) 是中心；名字见 ICONS；opt.color
 //   stars(ctx, n, max, x, y, size, opt) 星级，(x, y) 是中心；opt.t 每颗星出现的动画进度（数组，0–1）
 //   overlay(G, a)                 弹窗底下把整屏压暗
+//   logo(ctx, x, y, w, t)         游戏名 logo，(x, y) 是中心，w 是宽，t 是时间（可做轻微动画）；名字来自 brand.js
 //   drawStrip / drawCands / drawRoleCard / drawToasts  比赛和备车专用的部件
 const glyphs = require('../core/glyphs.js');
 const { ROLE_NAME } = require('../core/session.js');
 const { SKILLS, skillOf } = require('../core/skills.js');
 const { buildShape } = require('../core/shape.js');
 const { COLOR, font, text, glyph, roundRect, hit } = require('./draw.js');
+const BRAND = require('./brand.js');
 
 // 图标名 → 没有图片素材时的替代字
 const ICONS = {
@@ -104,6 +106,14 @@ function stars(ctx, n, max, x, y, size, opt) {
     ctx.globalAlpha *= i < n ? t : 1;
     text(ctx, '★', cx, y, size * (i < n ? 0.8 + 0.4 * (1 - t) : 0.8), i < n ? COLOR.red : 'rgba(0,0,0,0.15)', 'center');
     ctx.restore();
+  }
+}
+
+function logo(ctx, x, y, w, t) {
+  const word = BRAND.name, n = word.length, s = Math.min(w / n / 1.05, 90);
+  for (let i = 0; i < n; i++) {
+    const bob = Math.sin((t || 0) * 2 + i) * 4;
+    glyph(ctx, glyphs.strokesOf(word[i]), x + (i - (n - 1) / 2) * s * 1.05, y + bob, s, i === BRAND.accent ? COLOR.red : COLOR.ink, s * 0.09);
   }
 }
 
@@ -198,4 +208,4 @@ function roleRow(W, y, h) {
   return { rear: r[0], body: r[1], front: r[2] };
 }
 
-module.exports = { TINT, ICONS, levelTitle, btn, bg, panel, heading, seal, icon, stars, overlay, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow, ROLE_NAME };
+module.exports = { TINT, ICONS, levelTitle, btn, bg, panel, heading, seal, icon, stars, overlay, logo, drawStrip, drawCands, drawRoleCard, bodyTraits, drawToasts, row, roleRow, ROLE_NAME };
