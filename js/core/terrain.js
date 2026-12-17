@@ -1,9 +1,9 @@
-// 地形：把关卡里的一段段地形拼成折线，并记录水池、雨区和每段的类型（用于预告）
+// 地形：把关卡里的一段段地形拼成折线，并记录水池、雨区、道具箱和每段的类型（用于预告）
 const LABEL = { flat: '平路', up: '上坡', down: '下坡', hills: '山丘', steps: '台阶', pit: '坑', water: '水' };
 
 function buildTerrain(def) {
   const pts = [[-30, 0], [0, 0]];
-  const features = [], pools = [], rains = [];
+  const features = [], pools = [], rains = [], pickups = [];
   let x = 0, y = 0;
   const add = (px, py) => { pts.push([px, py]); x = px; y = py; };
 
@@ -43,11 +43,13 @@ function buildTerrain(def) {
         break;
       }
       case 'water': {
-        const bank = s.d * 2.8, ox = x, oy = y;
+        // slope：河岸每深 1 米横向走多少米，越小岸越陡，沉底的车越难爬上来
+        const sl = s.slope == null ? 2.8 : s.slope;
+        const bank = s.d * sl, ox = x, oy = y;
         add(ox + bank, oy - s.d); add(ox + s.w - bank, oy - s.d); add(ox + s.w, oy);
         const level = oy - 0.15;
         // 水面多边形：沿池底走一圈
-        const poly = [[ox + 0.15 * 2.8, level], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w - 0.15 * 2.8, level]];
+        const poly = [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w - 0.15 * sl, level]];
         pools.push({ x0: ox, x1: ox + s.w, level, bottom: oy - s.d, poly });
         break;
       }
@@ -55,6 +57,8 @@ function buildTerrain(def) {
     }
     features.push({ x0: fx0, x1: x, type, label: LABEL[type] });
     if (s.rain) rains.push({ x0: fx0, x1: x });
+    // 道具箱放在这段地形的中间，悬在地面（或水面）上方
+    if (s.pickup) pickups.push({ x: (fx0 + x) / 2, item: s.pickup, taken: false });
   }
   const finishX = x + 4;
   add(x + 40, y);
@@ -72,8 +76,9 @@ function buildTerrain(def) {
   }
   const poolAt = px => pools.find(p => px > p.x0 && px < p.x1) || null;
   const raining = px => rains.some(r => px >= r.x0 && px <= r.x1);
+  for (const p of pickups) { const pool = poolAt(p.x); p.y = Math.max(groundY(p.x), pool ? pool.level : -1e9) + 1.4; }
 
-  return { points: pts, features, pools, rains, finishX, groundY, poolAt, raining };
+  return { points: pts, features, pools, rains, pickups, finishX, groundY, poolAt, raining };
 }
 
 module.exports = { buildTerrain };

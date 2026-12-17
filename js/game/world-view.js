@@ -1,10 +1,12 @@
-// 画游戏世界：远山、雨区、地面、水、车、雨滴、终点
-const { COLOR, text } = require('./draw.js');
+// 画游戏世界：远山、雨区、地面、道具箱、车、球、技能效果、水、雨滴、终点
+const { COLOR, text, drawShape, roundRect } = require('./draw.js');
+const { SKILLS, ITEMS } = require('../core/skills.js');
 
 function createWorldView() {
   const cam = { x: 0, y: 0, ready: false };
   const drips = [];   // 车身洒出的水
-  let k = 40, rect = { x: 0, y: 0, w: 1, h: 1 };
+  const puffs = [];   // 捡道具、起跳时的小圆圈
+  let k = 40, rect = { x: 0, y: 0, w: 1, h: 1 }, t = 0;
 
   const sx = x => rect.x + rect.w * 0.32 + (x - cam.x) * k;
   const sy = y => rect.y + rect.h * 0.62 - (y - cam.y) * k;
@@ -12,12 +14,13 @@ function createWorldView() {
   function update(session, dt, r) {
     rect = r;
     k = r.w / 10;
-    const b = session.phys.car.body.body.getPosition();
+    t += dt;
+    const car = session.phys.car;
+    const b = car.ball ? car.ball.body.getPosition() : car.body.body.getPosition();
     if (!cam.ready) { cam.x = b.x; cam.y = b.y; cam.ready = true; }
     cam.x += (b.x - cam.x) * Math.min(1, dt * 6);
     cam.y += (b.y - cam.y) * Math.min(1, dt * 3);
     // 洒水效果
-    const car = session.phys.car;
     if (car.spilled > 0.001) {
       const p = car.body.body.getWorldPoint({ x: 0, y: car.body.shape.bbox.y1 * 0.6 });
       const n = Math.min(12, Math.ceil(car.spilled / 0.004));
@@ -28,7 +31,10 @@ function createWorldView() {
       d.vy -= 10 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.t += dt;
       if (d.t > 1.2) drips.splice(i, 1);
     }
+    for (let i = puffs.length - 1; i >= 0; i--) { puffs[i].t += dt; if (puffs[i].t > 0.5) puffs.splice(i, 1); }
   }
+
+  function puff(x, y, color) { puffs.push({ x, y, t: 0, color: color || COLOR.gold }); }
 
   // 镜头看到的世界范围，给雨用
   function view() {
@@ -51,37 +57,94 @@ function createWorldView() {
 
   function drawPart(ctx, part, color, waterCells) {
     const b = part.body, p = b.getPosition(), sh = part.shape, s = part.scale;
-    ctx.save();
-    ctx.translate(sx(p.x), sy(p.y));
-    ctx.rotate(-b.getAngle());
-    ctx.scale(k * s, -k * s);
     if (waterCells) {
+      ctx.save();
+      ctx.translate(sx(p.x), sy(p.y));
+      ctx.rotate(-b.getAngle());
+      ctx.scale(k * s, -k * s);
       ctx.fillStyle = 'rgba(70,130,190,0.75)';
       const c = sh.cell;
       for (let i = 0; i < waterCells; i++) {
         const j = sh.cavity[i];
         ctx.fillRect(sh.cells.x[j] - c / 2, sh.cells.y[j] - c / 2, c + 0.01, c + 0.01);
       }
+      ctx.restore();
     }
-    ctx.strokeStyle = color;
-    ctx.lineWidth = sh.th * 2;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const st of sh.strokes) {
-      ctx.beginPath();
-      st.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.stroke();
-    }
+    drawShape(ctx, sh, sx(p.x), sy(p.y), k, b.getAngle(), color, s);
     if (part.role === 'wheel') {
       ctx.fillStyle = COLOR.paper;
-      ctx.beginPath(); ctx.arc(0, 0, 0.09, 0, Math.PI * 2); ctx.fill();
-      ctx.lineWidth = 0.04; ctx.strokeStyle = COLOR.ink; ctx.stroke();
+      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 0.09 * k * s, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = Math.max(1, 0.04 * k); ctx.strokeStyle = COLOR.ink; ctx.stroke();
     }
+  }
+
+  function drawPickups(ctx, terrain, v) {
+    const size = 0.9 * k;
+    for (const p of terrain.pickups) {
+      if (p.taken || p.x < v.x0 - 2 || p.x > v.x1 + 2) continue;
+      const x = sx(p.x), y = sy(p.y + Math.sin(t * 3 + p.x) * 0.12);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(t * 2 + p.x) * 0.12);
+      roundRect(ctx, -size / 2, -size / 2, size, size, size * 0.2);
+      ctx.fillStyle = COLOR.panel; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = COLOR.red; ctx.stroke();
+      text(ctx, ITEMS[p.item].icon, 0, 1, size * 0.6, COLOR.red, 'center', true);
+      ctx.restore();
+    }
+  }
+
+  function drawBall(ctx, ball) {
+    const p = ball.body.getPosition(), a = ball.body.getAngle(), r = ball.R * k;
+    const x = sx(p.x), y = sy(p.y);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(190,225,250,0.28)'; ctx.fill();
+    ctx.lineWidth = Math.max(2, 0.08 * k); ctx.strokeStyle = 'rgba(50,100,150,0.85)'; ctx.stroke();
+    // 球面上的几道弧，跟着球转，看得出在滚
+    ctx.lineWidth = Math.max(1.5, 0.05 * k); ctx.strokeStyle = 'rgba(50,100,150,0.45)';
+    for (let i = 0; i < 6; i++) {
+      const b0 = -a + i * Math.PI / 3;
+      ctx.beginPath(); ctx.arc(x, y, r * 0.9, b0, b0 + 0.45); ctx.stroke();
+    }
+    // 高光
+    ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.4, r * 0.22, Math.PI * 1.1, Math.PI * 1.7);
+    ctx.lineWidth = Math.max(2, 0.1 * k); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.stroke();
+    ctx.restore();
+  }
+
+  // 技能生效时的效果：速度线、浮舟的水纹、稳重的影子，加上技能名
+  function drawSkill(ctx, car) {
+    const e = car.effect;
+    if (!e || e.kind === 'ball') return;
+    const b = car.body.body, p = b.getPosition(), x = sx(p.x), y = sy(p.y);
+    ctx.save();
+    if (e.kind === 'dash' || e.kind === 'fly') {
+      ctx.strokeStyle = e.kind === 'dash' ? 'rgba(168,50,42,0.55)' : 'rgba(60,90,140,0.5)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 5; i++) {
+        const yy = y + (i - 2) * 0.35 * k, len = (0.8 + ((t * 7 + i * 1.7) % 1)) * k;
+        ctx.beginPath(); ctx.moveTo(x - 1.8 * k, yy); ctx.lineTo(x - 1.8 * k - len, yy); ctx.stroke();
+      }
+    }
+    if (e.kind === 'steady') {
+      ctx.fillStyle = 'rgba(31,29,26,0.18)';
+      ctx.beginPath(); ctx.ellipse ? ctx.ellipse(x, y + 1.6 * k, 2.2 * k, 0.25 * k, 0, 0, Math.PI * 2) : ctx.rect(x - 2.2 * k, y + 1.4 * k, 4.4 * k, 0.4 * k); ctx.fill();
+    }
+    if (e.kind === 'float' && car.submerged > 0) {
+      ctx.strokeStyle = 'rgba(40,90,140,0.6)'; ctx.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        const rr = ((t * 1.5 + i / 3) % 1) * 1.5 * k;
+        ctx.beginPath(); ctx.arc(x - 1.5 * k, y + 0.8 * k, rr, Math.PI * 0.9, Math.PI * 1.1); ctx.stroke();
+      }
+    }
+    const s = SKILLS[e.kind];
+    if (s) text(ctx, s.name, x, y - 2 * k, Math.max(13, 0.45 * k), COLOR.red, 'center', true);
     ctx.restore();
   }
 
   function draw(ctx, session) {
-    const t = session.terrain, car = session.phys.car;
+    const tr = session.terrain, car = session.phys.car;
     const v = view();
     ctx.save();
     ctx.beginPath(); ctx.rect(rect.x, rect.y, rect.w, rect.h); ctx.clip();
@@ -92,14 +155,14 @@ function createWorldView() {
     drawMountains(ctx, 0.35, 1.1, 0.55, 'rgba(90,84,72,0.16)');
 
     // 雨区天色暗一点
-    for (const z of t.rains) {
+    for (const z of tr.rains) {
       if (z.x1 < v.x0 || z.x0 > v.x1) continue;
       ctx.fillStyle = 'rgba(60,70,90,0.10)';
       ctx.fillRect(sx(z.x0), rect.y, (z.x1 - z.x0) * k, rect.h);
     }
 
     // 地面
-    const pts = t.points;
+    const pts = tr.points;
     let i0 = 0;
     while (i0 < pts.length - 1 && pts[i0 + 1][0] < v.x0 - 2) i0++;
     let i1 = i0;
@@ -120,7 +183,7 @@ function createWorldView() {
 
     // 终点旗
     {
-      const fx = t.finishX, gy = t.groundY(fx);
+      const fx = tr.finishX, gy = tr.groundY(fx);
       ctx.strokeStyle = COLOR.ink; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(sx(fx), sy(gy)); ctx.lineTo(sx(fx), sy(gy + 3.2)); ctx.stroke();
       const cs = 0.35;
@@ -130,14 +193,18 @@ function createWorldView() {
       }
     }
 
+    drawPickups(ctx, tr, v);
+
     // 车：后轮、车身、前轮
     const waterCells = car.body.shape.cavity.length ? Math.min(car.body.shape.cavity.length, Math.floor(car.water / car.body.shape.cellArea)) : 0;
+    drawSkill(ctx, car);
     drawPart(ctx, car.rear, COLOR.red);
     drawPart(ctx, car.body, COLOR.ink, waterCells);
     drawPart(ctx, car.front, COLOR.red);
+    if (car.ball) drawBall(ctx, car.ball);
 
     // 水盖在车上面
-    for (const p of t.pools) {
+    for (const p of tr.pools) {
       if (p.x1 < v.x0 || p.x0 > v.x1) continue;
       ctx.beginPath();
       p.poly.forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))));
@@ -168,11 +235,20 @@ function createWorldView() {
     }
     ctx.fillStyle = 'rgba(70,130,190,0.8)';
     for (const d of drips) ctx.fillRect(sx(d.x) - 1.5, sy(d.y) - 1.5, 3, 3);
+    for (const f of puffs) {
+      ctx.globalAlpha = 1 - f.t * 2;
+      ctx.strokeStyle = f.color; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(sx(f.x), sy(f.y), (0.3 + f.t * 3) * k, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // 慢放时整个画面蒙一层
+    if (session.swap) { ctx.fillStyle = 'rgba(40,50,70,0.12)'; ctx.fillRect(rect.x, rect.y, rect.w, rect.h); }
 
     ctx.restore();
   }
 
-  return { update, draw, view, sx, sy, cam };
+  return { update, draw, view, sx, sy, cam, puff };
 }
 
 module.exports = { createWorldView };

@@ -1,8 +1,10 @@
-// 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽就算接到。
+// 雨：只在雨区、只在镜头附近生成雨滴。雨滴落进车身凹槽就算接到；车在球里时接不到。
 const C = require('./config.js');
 const { capacityAt } = require('./shape.js');
 
-function createRain(terrain, phys) {
+// rng：返回 0–1 随机数的函数；传固定种子的，模拟结果就可以重复
+function createRain(terrain, phys, rng) {
+  rng = rng || Math.random;
   const drops = [];     // {x, y}
   const splashes = [];  // {x, y, t}
   let acc = 0, caught = 0;
@@ -27,7 +29,7 @@ function createRain(terrain, phys) {
       acc += C.RAIN_RATE * (x1 - x0) * dt;
       while (acc >= 1) {
         acc -= 1;
-        drops.push({ x: x0 + Math.random() * (x1 - x0), y: view.top + Math.random() * 3 });
+        drops.push({ x: x0 + rng() * (x1 - x0), y: view.top + rng() * 3 });
       }
     }
     const car = phys.car, body = car.body;
@@ -39,7 +41,12 @@ function createRain(terrain, phys) {
       // 一帧走两小步，免得穿过细笔画
       for (let k = 0; k < 2 && !hit; k++) {
         d.y -= half; d.x += vx * dt / 2;
-        const kind = cellKind(body, d.x, d.y);
+        const ball = car.ball;
+        if (ball) {
+          const c = ball.body.getPosition();
+          if (Math.hypot(d.x - c.x, d.y - c.y) < ball.R) { splashes.push({ x: d.x, y: d.y, t: 0 }); hit = true; continue; }
+        }
+        const kind = ball ? 0 : cellKind(body, d.x, d.y);
         if (kind === 3) {
           if (car.water + C.DROP_VOLUME <= cap) { car.water += C.DROP_VOLUME; caught++; }
           hit = true;

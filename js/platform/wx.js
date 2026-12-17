@@ -1,4 +1,5 @@
-// 微信小游戏平台适配：画布、触摸、存档、震动、分享。换平台（如抖音）只需另写一份同样接口的文件。
+// 微信小游戏平台适配：画布、触摸、存档、震动、分享、声音、前后台切换。
+// 换平台（如抖音）只需另写一份同样接口的文件。
 function createPlatform() {
   const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
   const W = info.windowWidth, H = info.windowHeight, dpr = info.pixelRatio || 2;
@@ -17,17 +18,43 @@ function createPlatform() {
   wx.onTouchEnd(e => listeners.forEach(f => f('end', conv(e))));
   wx.onTouchCancel(e => listeners.forEach(f => f('end', conv(e))));
 
+  let shareTitle = '写一个字，造一辆车';
   if (wx.showShareMenu) wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage', 'shareTimeline'] });
-  if (wx.onShareAppMessage) wx.onShareAppMessage(() => ({ title: '写一个字，造一辆车' }));
+  if (wx.onShareAppMessage) wx.onShareAppMessage(() => ({ title: shareTitle }));
+  if (wx.onShareTimeline) wx.onShareTimeline(() => ({ title: shareTitle }));
+
+  // 声音：WebAudio（基础库 2.19 起）。没有就静音
+  let audio = null;
+  function audioContext() {
+    if (audio === null) {
+      try { audio = wx.createWebAudioContext ? wx.createWebAudioContext() : false; } catch (e) { audio = false; }
+    }
+    return audio || null;
+  }
+
+  const hideCbs = [], showCbs = [];
+  if (wx.onHide) wx.onHide(() => { hideCbs.forEach(f => f()); if (audio && audio.suspend) audio.suspend(); });
+  if (wx.onShow) wx.onShow(() => { if (audio && audio.resume) audio.resume(); showCbs.forEach(f => f()); });
 
   return {
     ctx, W, H, dpr, safeTop, safeBottom,
     onTouch: f => listeners.push(f),
+    onHide: f => hideCbs.push(f),
+    onShow: f => showCbs.push(f),
     load(key, def) {
       try { const v = wx.getStorageSync(key); return v === '' || v == null ? def : v; } catch (e) { return def; }
     },
     save(key, v) { try { wx.setStorageSync(key, v); } catch (e) { /* 存档失败不影响游戏 */ } },
-    vibrate() { if (wx.vibrateShort) wx.vibrateShort({ type: 'light' }); },
+    vibrate(strong) {
+      if (strong && wx.vibrateShort) wx.vibrateShort({ type: 'heavy' });
+      else if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+    },
+    audioContext,
+    // 设置右上角菜单里“转发”的标题；now 为 true 时直接拉起转发
+    share(title, now) {
+      shareTitle = title || shareTitle;
+      if (now && wx.shareAppMessage) wx.shareAppMessage({ title: shareTitle });
+    },
     raf: f => requestAnimationFrame(f),
     now: () => Date.now(),
   };

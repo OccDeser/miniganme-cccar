@@ -1,85 +1,142 @@
-// 一局游戏的规则：换部位（3 秒冷却、排队、纠正）、计时、接雨、终点和评星。
+// 一局游戏的规则：开局前定好三个字，中途只能靠道具改变（换字、球、技能），路上能捡道具箱；计时、接雨、终点和评星。
 // 不依赖画面和平台，可以在 node 里直接跑。
 const C = require('./config.js');
 const LEVELS = require('./levels.js');
+const { skillOf } = require('./skills.js');
 const { buildTerrain } = require('./terrain.js');
 const { createPhysics } = require('./physics.js');
 const { createRain } = require('./rain.js');
+const { mulberry32 } = require('./rng.js');
+const { ENDLESS_STUCK_END } = require('./endless.js');
 
 const ROLES = ['rear', 'body', 'front'];
 const ROLE_NAME = { front: '前轮', rear: '后轮', body: '车身' };
 
-function createSession(levelIndex) {
-  const def = LEVELS[levelIndex];
+// level：关卡序号，或者一份关卡定义（无尽模式、每日挑战）
+// setup：开局的三个字 { front, rear, body }，不给就用关卡默认的；opt.seed：雨的随机种子
+function createSession(level, setup, opt) {
+  opt = opt || {};
+  const def = typeof level === 'object' ? level : LEVELS[level];
+  const levelIndex = typeof level === 'object' ? -1 : level;
+  const start = Object.assign({}, def.start, setup || {});
   const terrain = buildTerrain(def);
-  const phys = createPhysics(terrain, def.start);
-  const rain = createRain(terrain, phys);
+  const phys = createPhysics(terrain, start);
+  const rain = createRain(terrain, phys, opt.seed != null ? mulberry32(opt.seed) : Math.random);
+  const items0 = def.items || {};
 
   const s = {
     def, levelIndex, terrain, phys, rain,
-    parts: { front: def.start.front, rear: def.start.rear, body: def.start.body },
-    time: 0,
-    cooldown: 0,
-    pending: null,          // 冷却中写好的字：{ role, ch }
-    last: null,             // 最近一次换上的：{ role, ch, at }
+    setup: Object.assign({}, start),
+    parts: Object.assign({}, start),
+    items: { swap: items0.swap || 0, ball: items0.ball || 0, skill: items0.skill || 0 },
+    time: 0,                // 游戏时间（慢放时走得慢）
+    realTime: 0,
+    swap: null,             // 正在用“换字”：{ role, applied: null 或 { at } }
     changes: 0,
-    used: new Set([def.start.front, def.start.rear, def.start.body]),
+    used: new Set([start.front, start.rear, start.body]),
+    itemsUsed: 0,
     state: 'play',          // play / win / lose
     result: null,
     events: [],             // 给画面层的提示：{ type, ... }
   };
-  let acc = 0;
+  let acc = 0, lastEffect = null;
 
-  // at：这次换字算从什么时候开始（纠正时沿用原来的时间）
-  function apply(role, ch, at) {
+  const effect = () => phys.car.effect;
+  s.effect = effect;
+  s.busy = () => !!(phys.car.effect || s.swap);
+  // 车上带技能的部位
+  s.skillRoles = () => ROLES.filter(r => skillOf(s.parts[r]));
+  s.canUse = item => s.state === 'play' && s.items[item] > 0 && !s.busy() && (item !== 'skill' || s.skillRoles().length > 0);
+
+  function apply(role, ch) {
     if (!phys.setPart(role, ch)) return false;
     s.parts[role] = ch;
     s.used.add(ch);
     s.changes++;
-    s.last = { role, ch, at: at == null ? s.time : at };
     s.events.push({ type: 'changed', role, ch });
     return true;
   }
 
-  // 玩家写好一个字，要换到 role 上
-  s.request = function (role, ch) {
-    if (s.state !== 'play') return 'ended';
-    // 刚换上不久、同一个部位：当作纠正识别结果，不重新计冷却。
-    // 纠正窗口从最初那次换字算起，连续纠正不会延长窗口，免得一直绕过冷却。
-    if (s.last && s.last.role === role && s.time - s.last.at < C.CORRECT_WINDOW) {
-      return apply(role, ch, s.last.at) ? 'corrected' : 'invalid';
-    }
-    if (s.cooldown <= 0) {
-      if (!apply(role, ch)) return 'invalid';
-      s.cooldown = C.CHANGE_COOLDOWN;
+  // ---- 道具：换字 ----
+  // 开始写字（游戏变慢）。写之前取消不扣道具
+  s.beginSwap = function (role) {
+    if (!s.canUse('swap')) return false;
+    s.swap = { role: role || 'front', applied: null };
+    return true;
+  };
+  s.swapRole = function (role) { if (s.swap && !s.swap.applied) s.swap.role = role; };
+  // 写好一个字。第一次换上扣一个道具；之后一小段时间内可以纠正（换成候选里的其他字），不再扣
+  s.swapWrite = function (ch) {
+    const w = s.swap;
+    if (!w || s.state !== 'play') return 'closed';
+    if (!w.applied) {
+      if (!apply(w.role, ch)) return 'invalid';
+      s.items.swap--; s.itemsUsed++;
+      w.applied = { at: s.realTime };
       return 'applied';
     }
-    s.pending = { role, ch };
-    return 'queued';
+    if (s.realTime - w.applied.at > C.SWAP_CORRECT) return 'closed';
+    if (!apply(w.role, ch)) return 'invalid';
+    s.changes--;   // 纠正不算多换一次
+    return 'corrected';
+  };
+  s.endSwap = function () {
+    if (!s.swap) return;
+    s.swap = null;
+    s.events.push({ type: 'swap-end' });
+  };
+  s.swapLeft = () => (s.swap && s.swap.applied ? Math.max(0, C.SWAP_CORRECT - (s.realTime - s.swap.applied.at)) : null);
+
+  // ---- 道具：球 ----
+  s.useBall = function () {
+    if (!s.canUse('ball') || !phys.useEffect('ball')) return false;
+    s.items.ball--; s.itemsUsed++;
+    s.events.push({ type: 'effect', kind: 'ball' });
+    return true;
+  };
+
+  // ---- 道具：技能。role 为要激活的那个字所在的部位 ----
+  s.useSkill = function (role) {
+    const kind = skillOf(s.parts[role]);
+    if (!kind || !s.canUse('skill') || !phys.useEffect(kind)) return false;
+    s.items.skill--; s.itemsUsed++;
+    s.events.push({ type: 'effect', kind, role, ch: s.parts[role] });
+    return true;
   };
 
   // dt：真实经过的秒数；view：镜头范围，用来只在附近下雨
   s.update = function (dt, view) {
     if (s.state !== 'play') return;
     dt = Math.min(dt, 0.1);
-    acc += dt;
+    s.realTime += dt;
+    if (s.swap && s.swap.applied && s.realTime - s.swap.applied.at > C.SWAP_CORRECT) s.endSwap();
+    const gdt = s.swap ? dt * C.SWAP_SLOWMO : dt;
+    acc += gdt;
     while (acc >= C.PHYSICS_DT) {
       acc -= C.PHYSICS_DT;
       s.time += C.PHYSICS_DT;
-      if (s.cooldown > 0) s.cooldown -= C.PHYSICS_DT;
-      if (s.pending && s.cooldown <= 0) {
-        const p = s.pending; s.pending = null;
-        if (apply(p.role, p.ch)) s.cooldown = C.CHANGE_COOLDOWN;
-      }
       phys.step(C.PHYSICS_DT);
     }
+    const e = effect();
+    if (lastEffect && !e) s.events.push({ type: 'effect-end', kind: lastEffect });
+    lastEffect = e ? e.kind : null;
+
     const x = phys.x();
-    rain.update(dt, view || { x0: x - 8, x1: x + 10, top: terrain.groundY(x) + 10 });
+    for (const p of terrain.pickups) {
+      if (!p.taken && Math.abs(x - p.x) < 1.5) {
+        p.taken = true;
+        s.items[p.item]++;
+        s.events.push({ type: 'pickup', item: p.item });
+      }
+    }
+    rain.update(gdt, view || { x0: x - 8, x1: x + 10, top: terrain.groundY(x) + 10 });
     if (x >= terrain.finishX) finish(true);
     else if (s.time >= def.timeLimit) finish(false);
+    else if (def.endless && phys.car.stuckTime > ENDLESS_STUCK_END) finish(false);
   };
 
   function finish(win) {
+    if (s.swap) s.swap = null;
     s.state = win ? 'win' : 'lose';
     const rainCaught = rain.caught();
     let stars = 0;
@@ -88,10 +145,13 @@ function createSession(levelIndex) {
       if (s.time <= def.targetTime) stars++;
       if (rainCaught >= def.targetRain) stars++;
     }
-    s.result = { win, time: s.time, rain: rainCaught, stars, changes: s.changes, kinds: s.used.size };
+    s.result = { win, time: s.time, rain: rainCaught, stars, changes: s.changes, kinds: s.used.size, itemsUsed: s.itemsUsed,
+      distance: Math.max(0, Math.floor(phys.x())), endless: !!def.endless };
     s.events.push({ type: win ? 'win' : 'lose' });
   }
 
+  // 无尽模式里主动结束（暂停菜单里的“结束”）
+  s.giveUp = function () { if (s.state === 'play') finish(false); };
   s.progress = () => Math.max(0, Math.min(1, phys.x() / terrain.finishX));
   s.stuck = () => phys.car.stuckTime > C.STUCK_HINT_AFTER;
   return s;

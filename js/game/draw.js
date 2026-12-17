@@ -55,6 +55,25 @@ function glyph(ctx, strokes, cx, cy, size, color, width) {
   }
 }
 
+// 画 shape.js 生成的字形（米为单位、y 向上）：放在屏幕 (x, y)，每米 k 像素，转 angle 弧度，再放大 s 倍
+function drawShape(ctx, shape, x, y, k, angle, color, s) {
+  s = s || 1;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-(angle || 0));
+  ctx.scale(k * s, -k * s);
+  ctx.strokeStyle = color || COLOR.ink;
+  ctx.lineWidth = shape.th * 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const st of shape.strokes) {
+    ctx.beginPath();
+    st.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function button(ctx, b, label, opt) {
   opt = opt || {};
   roundRect(ctx, b.x, b.y, b.w, b.h, opt.r || 10);
@@ -66,4 +85,4 @@ function button(ctx, b, label, opt) {
 
 const hit = (b, x, y) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 
-module.exports = { COLOR, font, roundRect, text, glyph, button, hit };
+module.exports = { COLOR, font, roundRect, text, glyph, drawShape, button, hit };
