@@ -203,8 +203,8 @@ function partForces(part, pool, buoyMul) {
   const ang = b.getAngle(), c = Math.cos(ang), sn = Math.sin(ang);
   const body = part.role === 'body';
   const cs = sh.cell * s, a = cs * cs;
-  const inkF = (body ? C.BODY_MASS : C.WHEEL_MASS) * G / C.INK_SG / inf.nInk * buoyMul;
-  const airF = C.WATER_DENSITY * G * a * buoyMul;
+  const inkF = sh.mass * G / C.INK_SG / inf.nInk * buoyMul;     // 墨：托起自身重量的 1/INK_SG
+  const airF = C.BUOY_DENSITY * G * a * buoyMul;                 // 密封气舱：排开的水
   const X = sh.cells.x, Y = sh.cells.y, K = sh.cells.kind;
   let fy = 0, tq = 0, n = 0, sf = 0, sx = 0, sy = 0, ir = 0;
   if (body) { colX.fill(0); rowY.fill(0); }
@@ -376,7 +376,7 @@ function holdStep(h, part, pool, dt, buoyMul) {
   const cm = b.getWorldCenter();
   // 5. 水的重量，沿有效重力方向，加在水的重心
   if (total > 0) {
-    const m = total * s2 * C.WATER_DENSITY;
+    const m = total * s2 * C.BUOY_DENSITY;
     const gx = m * G * Math.sin(h.psi), gy = -m * G * Math.cos(h.psi);
     const wx = pos.x + s * (c * h.comX - sn * h.comY), wy = pos.y + s * (sn * h.comX + c * h.comY);
     hres.fx += gx; hres.fy += gy;
@@ -384,7 +384,7 @@ function holdStep(h, part, pool, dt, buoyMul) {
   }
   // 6. 槽排开的池水（不管槽里有没有水：有水的话，水的重量已经单独算了）
   if (inPool) {
-    const F0 = C.WATER_DENSITY * G * a * s2 * buoyMul, csw = cs * s, lvl = pool.level;
+    const F0 = C.BUOY_DENSITY * G * a * s2 * buoyMul, csw = cs * s, lvl = pool.level;
     for (let ci = 0; ci < comps.length; ci++) {
       const o = comps[ci];
       for (let t = 0; t < o.idx.length; t++) {

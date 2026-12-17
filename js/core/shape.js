@@ -240,13 +240,23 @@ function buildShape(ch, role) {
   segs = rectify(segs, wheel ? C.WHEEL_RADIUS * 2 : C.BODY_SIZE);
   th *= Math.max(C.THICK_MIN, Math.min(C.THICK_MAX, C.THICK_MAX + 0.3 - C.THICK_SLOPE * nRaw));
 
-  // 网格
-  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  const shape = finish(segs, th, role, { char: ch, strokes, axleY: wheel ? 0 : null });
+  cache.set(key, shape);
+  return shape;
+}
+
+
+// ---------------------------------------------------------------- 共用：线段 → 物理形状
+// segs 局部坐标（米，y 向上），th 半宽。extra：char、strokes、axleY（车身轮轴高度，null = 车身底边）、points、closed
+function finish(segs, th, role, extra) {
+  const wheel = role === 'wheel';
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, reach = 0;
   for (const s of segs) {
     bx0 = Math.min(bx0, s[0], s[2]); bx1 = Math.max(bx1, s[0], s[2]);
     by0 = Math.min(by0, s[1], s[3]); by1 = Math.max(by1, s[1], s[3]);
+    reach = Math.max(reach, Math.hypot(s[0], s[1]), Math.hypot(s[2], s[3]));
   }
-  bx0 -= th; by0 -= th; bx1 += th; by1 += th;
+  bx0 -= th; by0 -= th; bx1 += th; by1 += th; reach += th;
   const cs = wheel ? C.WHEEL_CELL : C.BODY_CELL;
   const nx = Math.max(1, Math.ceil((bx1 - bx0) / cs) + 2), ny = Math.max(1, Math.ceil((by1 - by0) / cs) + 2);
   const gx0 = bx0 - cs, gy0 = by0 - cs;
@@ -254,7 +264,7 @@ function buildShape(ch, role) {
 
   const cellsX = [], cellsY = [], cellsK = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    let k = kind[j * nx + i];
+    const k = kind[j * nx + i];
     if (!k) continue;
     if (wheel && k === 3) continue;        // 轮子在转，凹槽存不住水，不算浮力
     cellsX.push(gx0 + (i + 0.5) * cs); cellsY.push(gy0 + (j + 0.5) * cs); cellsK.push(k);
@@ -264,18 +274,19 @@ function buildShape(ch, role) {
   cellsK.forEach((k, i) => { if (k === 3) cavity.push(i); });
   cavity.sort((a, b) => cellsY[a] - cellsY[b]);
 
-  // 笔画面积和重心（按笔画长度均匀分布质量）
-  let area = 0, mx = 0, my = 0;
-  for (const s of segs) {
-    const l = Math.hypot(s[2] - s[0], s[3] - s[1]) + th * 2;
-    area += l * th * 2; mx += l * (s[0] + s[2]) / 2; my += l * (s[1] + s[3]) / 2;
+  // 墨的面积：每段 长 × 笔画宽，每条折线两头各补半个圆头（相连的短段不重复算接头）；质量 = 面积 × 墨的面密度。
+  // 重心按笔画长度均匀分布
+  let len = 0, mx = 0, my = 0, ends = 0;
+  for (let i = 0; i < segs.length; i++) {
+    const g = segs[i], l = Math.hypot(g[2] - g[0], g[3] - g[1]);
+    len += l; mx += l * (g[0] + g[2]) / 2; my += l * (g[1] + g[3]) / 2;
+    const p = segs[i - 1];
+    if (!p || Math.abs(p[2] - g[0]) > 1e-9 || Math.abs(p[3] - g[1]) > 1e-9) ends++;
   }
-  const lsum = segs.reduce((t, s) => t + Math.hypot(s[2] - s[0], s[3] - s[1]) + th * 2, 0) || 1;
-
-  const shape = {
-    char: ch, role, th, strokes, segs,
+  const area = len * th * 2 + ends * Math.PI * th * th;
+  const shape = Object.assign({
+    char: null, role, th, strokes: [], segs,
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
-    axleY: wheel ? 0 : by0 + th - C.BODY_LIFT,  // 车身：轮轴在车身局部坐标里的高度（底边往下 BODY_LIFT）
     cells: { x: Float32Array.from(cellsX), y: Float32Array.from(cellsY), kind: Uint8Array.from(cellsK), n: cellsK.length },
     cellArea: cs * cs,
     grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：雨滴查格子、water.js 算各个倾角下的凹槽
@@ -283,10 +294,102 @@ function buildShape(ch, role) {
     cavity,                                   // 车身端正时的凹槽格序号（低到高）
     cavityArea: cavity.length * cs * cs,      // 车身端正时的凹槽面积（粗算；准确的容量用 water.capacity）
     strokeArea: area,
-    centroid: { x: mx / lsum, y: my / lsum },
-  };
+    inkLength: len,
+    mass: area * C.INK_DENSITY,               // 零件的质量（千克）
+    reach,                                    // 离局部原点（轮子是轮轴）最远的距离，含笔画半宽
+    centroid: { x: mx / (len || 1), y: my / (len || 1) },
+  }, extra);
+  if (shape.axleY == null) shape.axleY = wheel ? 0 : by0 + th - C.BODY_LIFT;   // 字形车身：轮轴在车身底边（往下 BODY_LIFT）
+  let air = 0;
+  for (let i = 0; i < cellsK.length; i++) if (cellsK[i] === 2) air++;
+  shape.airArea = air * cs * cs;              // 密封气舱的面积
+  return shape;
+}
+
+// ---------------------------------------------------------------- 手绘零件：一笔画
+// points：[[x, y], ...] 局部坐标（米，y 向上）。轮子以轮轴为原点；车身以前后轴连线的中点为原点，轴在 (±AXLE_X, 0)。
+// 重采样、去手抖、简化成线段；终点离起点不到 CLOSE_GAP 就接上（闭合，里面是密封气舱）。笔画太短返回 null
+function resample(pts, step) {
+  const out = [pts[0].slice()];
+  let carry = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l < 1e-9) continue;
+    let t = step - carry;
+    while (t <= l) { out.push([a[0] + (b[0] - a[0]) * t / l, a[1] + (b[1] - a[1]) * t / l]); t += step; }
+    carry = l - (t - step);
+  }
+  const last = pts[pts.length - 1], o = out[out.length - 1];
+  if (Math.hypot(last[0] - o[0], last[1] - o[1]) > step * 0.3) out.push(last.slice());
+  return out;
+}
+function smoothPts(p, closed, passes) {
+  for (let k = 0; k < passes; k++) {
+    const q = p.map(v => v.slice()), n = p.length;
+    for (let i = 0; i < n; i++) {
+      if (!closed && (i === 0 || i === n - 1)) continue;
+      const a = p[(i - 1 + n) % n], b = p[(i + 1) % n];
+      q[i][0] = (a[0] + 2 * p[i][0] + b[0]) / 4; q[i][1] = (a[1] + 2 * p[i][1] + b[1]) / 4;
+    }
+    p = q;
+  }
+  return p;
+}
+function strokeKey(points, role) {
+  let h = 2166136261 ^ points.length;
+  for (const p of points) { h = Math.imul(h ^ Math.round(p[0] * 1000), 16777619); h = Math.imul(h ^ Math.round(p[1] * 1000), 16777619); }
+  return 'd' + (h >>> 0).toString(36) + role;
+}
+function fromStroke(points, role) {
+  if (!points || points.length < 2) return null;
+  const wheel = role === 'wheel';
+  const key = strokeKey(points, role);
+  if (cache.has(key)) return cache.get(key);
+  // 限制在画板里
+  const B = wheel ? { x0: -C.WHEEL_PAD, x1: C.WHEEL_PAD, y0: -C.WHEEL_PAD, y1: C.WHEEL_PAD } : C.BODY_PAD;
+  let p = points.map(([x, y]) => [Math.max(B.x0, Math.min(B.x1, x)), Math.max(B.y0, Math.min(B.y1, y))]);
+  p = resample(p, 0.04);
+  // 墨水有上限：超出的部分不要
+  const maxLen = wheel ? C.INK_WHEEL : C.INK_BODY;
+  let L = 0;
+  for (let i = 1; i < p.length; i++) { L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); if (L > maxLen) { p = p.slice(0, i); break; } }
+  if (L < C.MIN_STROKE || p.length < 3) return null;
+  const gap = Math.hypot(p[p.length - 1][0] - p[0][0], p[p.length - 1][1] - p[0][1]);
+  // 首尾挨着、而且真的围出了一块面积才算闭合（原路返回的辐条首尾也挨着，但围不出东西）
+  let enclosed = 0;
+  for (let i = 0, n = p.length; i < n; i++) { const u = p[i], v = p[(i + 1) % n]; enclosed += u[0] * v[1] - v[0] * u[1]; }
+  const closed = gap < C.CLOSE_GAP && L > C.CLOSE_GAP * 5 && Math.abs(enclosed / 2) > 0.08;
+  if (closed) p.pop();
+  p = smoothPts(p, closed, 3);
+  if (closed) p.push(p[0].slice());
+  // 简化成线段（段数有上限）
+  let segs = [], eps = 0.018;
+  for (let tries = 0; tries < 8; tries++) {
+    // 闭合的折线首尾是同一点，道格拉斯-普克的基线退化：从离起点最远的点切成两半分别简化
+    let r;
+    if (closed) {
+      let far = 1, fd = 0;
+      for (let i = 1; i < p.length - 1; i++) { const d = Math.hypot(p[i][0] - p[0][0], p[i][1] - p[0][1]); if (d > fd) { fd = d; far = i; } }
+      r = simplify(p.slice(0, far + 1), eps).concat(simplify(p.slice(far), eps).slice(1));
+    } else r = simplify(p, eps);
+    segs = [];
+    for (let i = 1; i < r.length; i++) if (Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]) > 1e-4) segs.push([r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]]);
+    if (segs.length <= C.MAX_SEGMENTS) break;
+    eps *= 1.5;
+  }
+  const th = wheel ? C.DRAW_WHEEL_TH : C.DRAW_BODY_TH;
+  const shape = finish(segs, th, role, { id: key, strokes: [p], points: p, closed, axleY: 0 });
   cache.set(key, shape);
   return shape;
 }
 
-module.exports = { buildShape };
+// 零件说明 → 形状：一笔画 { pts: [[x, y], ...] }、预设名（'circle'、'box'，见 presets.js）或字（旧的玩法和工具用）
+function partShape(spec, role) {
+  if (!spec) return null;
+  if (typeof spec === 'string' && /^[a-z]/.test(spec)) spec = require('./presets.js').preset(spec, role);
+  if (!spec) return null;
+  if (typeof spec === 'string') return buildShape(spec, role);
+  return fromStroke(spec.pts, role);
+}
+
+module.exports = { buildShape, fromStroke, partShape, rectify };
