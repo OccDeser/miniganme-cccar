@@ -5,12 +5,16 @@ module.exports = {
   WHEEL_HALF_THICK: 0.075,  // 轮子笔画半宽
   BODY_SIZE: 2.4,           // 车身：字的长边
   BODY_HALF_THICK: 0.085,   // 车身笔画半宽
+  THICK_MAX: 2.0,           // 笔画加粗倍数（规整后的几何笔画要够粗，材质才挂得住）：简单的字加粗 THICK_MAX 倍，
+  THICK_MIN: 1.1,           //   每多一段少 THICK_SLOPE，最少 THICK_MIN 倍（笔画多的字加太粗会糊成一团）
+  THICK_SLOPE: 0.07,
   MAX_SEGMENTS: 48,         // 每个字最多拆成多少段碰撞体
   WHEEL_CELL: 0.1,          // 浮力网格大小
   BODY_CELL: 0.12,
 
   // 车
-  AXLE_X: 1.15,             // 前后轴离车身中心的水平距离
+  AXLE_X: 1.45,             // 前后轴离车身中心的水平距离（车身半宽 1.2，轮心在车身外侧，和参考图一样轮子不压着车身下角）
+  BODY_LIFT: 0,             // 轮轴在车身底边下面多深。试过 0.45（车身架在悬挂杆上），轮子在水里吊太深、碰池底、划不动水，先不抬
   WHEEL_MASS: 0.8,
   BODY_MASS: 1.6,
   MOTOR_SPEED: 8,           // 轮子转速（弧度/秒）

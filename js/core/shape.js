@@ -90,6 +90,109 @@ function classify(segs, th, cs, x0, y0, nx, ny) {
   return kind;
 }
 
+// 字形规整：字库是楷体，横往右上斜、竖带弧、起笔收笔带小钩。车是“工程原型”，笔画要像机加的型材：
+// 去掉起收笔的小钩（主笔顺着自己的方向补回长度）→ 合并几乎共线的相邻段 → 接近水平/竖直的段拉正 →
+// 相近的横（y）、相近的竖（x）对齐成一条 → 端点离别的段近的，延长/截到那条线上（拐角闭合、丁字接严）。
+// segs 是 [x0,y0,x1,y1]（米），size 是字形大小（车身长边 / 轮子直径）。返回新的 segs。
+const DIR_H = 1, DIR_V = 2;
+function rectify(segs, size) {
+  const tol = Math.sin(16 * Math.PI / 180);
+  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // segs → 折线（首尾相接的段拼回去）
+  const lines = [];
+  let cur = null;
+  for (const s of segs) {
+    if (cur) {
+      const l = cur[cur.length - 1];
+      if (Math.abs(l[0] - s[0]) < 1e-9 && Math.abs(l[1] - s[1]) < 1e-9) { cur.push([s[2], s[3]]); continue; }
+    }
+    cur = [[s[0], s[1]], [s[2], s[3]]];
+    lines.push(cur);
+  }
+  // 1) 起收笔的小钩
+  const hook = size * 0.09;
+  const trim = (l) => {
+    const orig = l[0].slice();
+    let cut = false;
+    while (l.length > 2 && len(l[0], l[1]) < hook) { l.shift(); cut = true; }
+    if (!cut) return;
+    const a = l[0], b = l[1], L = len(a, b) || 1, dx = (b[0] - a[0]) / L, dy = (b[1] - a[1]) / L;
+    const p = Math.max(0, (a[0] - orig[0]) * dx + (a[1] - orig[1]) * dy);
+    a[0] -= dx * p; a[1] -= dy * p;
+  };
+  for (const l of lines) { trim(l); l.reverse(); trim(l); l.reverse(); }
+  // 2) 几乎共线的相邻段
+  for (const l of lines) for (let i = 1; i < l.length - 1;) {
+    const a = l[i - 1], b = l[i], c = l[i + 1];
+    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    if (Math.abs(Math.atan2(Math.sin(a2 - a1), Math.cos(a2 - a1))) < 0.35) l.splice(i, 1); else i++;
+  }
+  // 3) 拉正（同一折线里相邻顶点共享：横改 y、竖改 x，互不冲突）
+  for (let it = 0; it < 3; it++) for (const l of lines) for (let i = 1; i < l.length; i++) {
+    const a = l[i - 1], b = l[i], L = len(a, b) || 1;
+    if (Math.abs(b[1] - a[1]) / L < tol) { const y = (a[1] + b[1]) / 2; a[1] = b[1] = y; }
+    else if (Math.abs(b[0] - a[0]) / L < tol) { const x = (a[0] + b[0]) / 2; a[0] = b[0] = x; }
+  }
+  const dirOf = (a, b) => (a[1] === b[1] && a[0] !== b[0] ? DIR_H : a[0] === b[0] && a[1] !== b[1] ? DIR_V : 0);
+  const list = () => {
+    const o = [];
+    for (const l of lines) for (let i = 1; i < l.length; i++) o.push({ a: l[i - 1], b: l[i], l, d: dirOf(l[i - 1], l[i]) });
+    return o;
+  };
+  // 4) 跨笔画对齐
+  const cluster = (axis, d) => {
+    const items = list().filter(t => t.d === d).sort((p, q) => p.a[axis] - q.a[axis]);
+    let g = [];
+    const flush = () => {
+      if (!g.length) return;
+      const v = g.reduce((t, x) => t + x.a[axis], 0) / g.length;
+      for (const x of g) x.a[axis] = x.b[axis] = v;
+      g = [];
+    };
+    for (const t of items) { if (g.length && t.a[axis] - g[g.length - 1].a[axis] > size * 0.06) flush(); g.push(t); }
+    flush();
+  };
+  cluster(1, DIR_H); cluster(0, DIR_V);
+  // 5) 拐角闭合、丁字吸附
+  const near = size * 0.12;
+  const isEnd = (p, l) => p === l[0] || p === l[l.length - 1];
+  const extendTo = (t, v) => {   // 横/竖线在拐角处不够长就拉长（只动它自己的端点）
+    const ax = t.d === DIR_H ? 0 : 1;
+    const lo = t.a[ax] < t.b[ax] ? t.a : t.b, hi = lo === t.a ? t.b : t.a;
+    if (v < lo[ax] && isEnd(lo, t.l)) lo[ax] = v;
+    if (v > hi[ax] && isEnd(hi, t.l)) hi[ax] = v;
+  };
+  for (let it = 0; it < 2; it++) {
+    const all = list();
+    for (const s of all) for (const e of [s.a, s.b]) {
+      if (!isEnd(e, s.l)) continue;
+      let best = null, bd = near;
+      for (const t of all) {
+        if (t.l === s.l) continue;
+        if (s.d === DIR_V && t.d === DIR_H) {
+          const d = Math.abs(e[1] - t.a[1]);
+          if (e[0] >= Math.min(t.a[0], t.b[0]) - near && e[0] <= Math.max(t.a[0], t.b[0]) + near && d < bd) { bd = d; best = [t, 1]; }
+        } else if (s.d === DIR_H && t.d === DIR_V) {
+          const d = Math.abs(e[0] - t.a[0]);
+          if (e[1] >= Math.min(t.a[1], t.b[1]) - near && e[1] <= Math.max(t.a[1], t.b[1]) + near && d < bd) { bd = d; best = [t, 0]; }
+        } else {
+          const dx = t.b[0] - t.a[0], dy = t.b[1] - t.a[1], L2 = dx * dx + dy * dy || 1;
+          const u = Math.max(0, Math.min(1, ((e[0] - t.a[0]) * dx + (e[1] - t.a[1]) * dy) / L2));
+          const px = t.a[0] + dx * u, py = t.a[1] + dy * u, d = Math.hypot(e[0] - px, e[1] - py);
+          if (d < bd * 0.6) { bd = d / 0.6; best = [null, px, py]; }
+        }
+      }
+      if (!best) continue;
+      if (best[0] && best[1] === 1) { e[1] = best[0].a[1]; extendTo(best[0], e[0]); }
+      else if (best[0]) { e[0] = best[0].a[0]; extendTo(best[0], e[1]); }
+      else { e[0] = best[1]; e[1] = best[2]; }
+    }
+  }
+  const out = [];
+  for (const l of lines) for (let i = 1; i < l.length; i++) if (len(l[i - 1], l[i]) > 1e-4) out.push([l[i - 1][0], l[i - 1][1], l[i][0], l[i][1]]);
+  return out;
+}
+
 const cache = new Map();
 
 // role: 'wheel' 或 'body'
@@ -99,7 +202,7 @@ function buildShape(ch, role) {
   const raw = glyphs.strokesOf(ch);
   if (!raw) return null;
   const wheel = role === 'wheel';
-  const th = wheel ? C.WHEEL_HALF_THICK : C.BODY_HALF_THICK;
+  let th = wheel ? C.WHEEL_HALF_THICK : C.BODY_HALF_THICK;
 
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const s of raw) for (const [x, y] of s) {
@@ -132,6 +235,10 @@ function buildShape(ch, role) {
     if (segs.length <= C.MAX_SEGMENTS) break;
     eps *= 1.6;
   }
+  // 规整成几何笔画，再按复杂度加粗
+  const nRaw = segs.length;
+  segs = rectify(segs, wheel ? C.WHEEL_RADIUS * 2 : C.BODY_SIZE);
+  th *= Math.max(C.THICK_MIN, Math.min(C.THICK_MAX, C.THICK_MAX + 0.3 - C.THICK_SLOPE * nRaw));
 
   // 网格
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
@@ -168,6 +275,7 @@ function buildShape(ch, role) {
   const shape = {
     char: ch, role, th, strokes, segs,
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
+    axleY: wheel ? 0 : by0 + th - C.BODY_LIFT,  // 车身：轮轴在车身局部坐标里的高度（底边往下 BODY_LIFT）
     cells: { x: Float32Array.from(cellsX), y: Float32Array.from(cellsY), kind: Uint8Array.from(cellsK), n: cellsK.length },
     cellArea: cs * cs,
     grid: { x0: gx0, y0: gy0, nx, ny, kind },  // 整张网格：雨滴查格子、water.js 算各个倾角下的凹槽

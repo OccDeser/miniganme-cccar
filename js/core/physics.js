@@ -89,7 +89,7 @@ function createPhysics(terrain, start) {
   }
 
   function axleLocal(bodyShape, sign) {
-    return V(sign * C.AXLE_X, bodyShape.bbox.y0 + bodyShape.th);
+    return V(sign * C.AXLE_X, bodyShape.axleY);
   }
 
   function makeJoint(wheelPart, sign) {
@@ -121,7 +121,7 @@ function createPhysics(terrain, start) {
   {
     const bs = buildShape(start.body, 'body'), fs = buildShape(start.front, 'wheel'), rs = buildShape(start.rear, 'wheel');
     const x = 3, wy = terrain.groundY(x) + C.WHEEL_RADIUS + 0.15;
-    const axleY = bs.bbox.y0 + bs.th;
+    const axleY = bs.axleY;
     car.body = newPart('body', bs, V(x, wy - axleY), 0);
     car.front = newPart('wheel', fs, V(x + C.AXLE_X, wy), 0);
     car.rear = newPart('wheel', rs, V(x - C.AXLE_X, wy), 0);
@@ -141,7 +141,7 @@ function createPhysics(terrain, start) {
     const fb = car.front.body, rb = car.rear.body, ob = car.body.body;
     const wf = fb.getPosition(), wr = rb.getPosition();
     const ang = Math.atan2(wf.y - wr.y, wf.x - wr.x);
-    const axleY = shape.bbox.y0 + shape.th;
+    const axleY = shape.axleY;
     const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2;
     const pos = V(mx + Math.sin(ang) * axleY, my - Math.cos(ang) * axleY);
     const vel = ob.getLinearVelocity().clone(), av = ob.getAngularVelocity();
@@ -166,7 +166,7 @@ function createPhysics(terrain, start) {
 
   // 把整辆车摆成端正的姿态：wheelY 为轮轴高度
   function placeCar(x, wheelY, vel) {
-    const bs = car.body.shape, axleY = bs.bbox.y0 + bs.th;
+    const bs = car.body.shape, axleY = bs.axleY;
     const list = [[car.body, V(x, wheelY - axleY)], [car.front, V(x + C.AXLE_X, wheelY)], [car.rear, V(x - C.AXLE_X, wheelY)]];
     for (const [p, pos] of list) {
       p.body.setTransform(pos, 0);

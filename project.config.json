@@ -37,6 +37,10 @@
       {
         "value": ".cache",
         "type": "folder"
+      },
+      {
+        "value": "docs",
+        "type": "folder"
       }
     ],
     "include": []

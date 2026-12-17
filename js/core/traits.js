@@ -46,7 +46,7 @@ function lift(bs, ws, L, comps) {
     }
     return F;
   };
-  const axle = bs.bbox.y0 + bs.th;
+  const axle = bs.axleY;
   let F = part(bs, 0, C.BODY_MASS, ib.nInk) + 2 * part(ws, axle, C.WHEEL_MASS, iw.nInk);
   if (comps) {
     const a = bs.cell * bs.cell;

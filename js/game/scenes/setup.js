@@ -128,7 +128,7 @@ module.exports = function createSetup(G) {
     const bs = buildShape(picks.body, 'body'), fs = buildShape(picks.front, 'wheel'), rs = buildShape(picks.rear, 'wheel');
     const wy = gy - C.WHEEL_RADIUS * k;
     if (rs) drawShape(ctx, rs, cx - C.AXLE_X * k, wy, k, 0, COLOR.red);
-    if (bs) drawShape(ctx, bs, cx, wy + (bs.bbox.y0 + bs.th) * k, k, 0, COLOR.ink);
+    if (bs) drawShape(ctx, bs, cx, wy + (bs.axleY) * k, k, 0, COLOR.ink);
     if (fs) drawShape(ctx, fs, cx + C.AXLE_X * k, wy, k, 0, COLOR.red);
     text(ctx, '车身「' + picks.body + '」' + bodyTraits(picks.body), pv.x + 10, pv.y + 13, 11, COLOR.inkSoft, 'left');
   }

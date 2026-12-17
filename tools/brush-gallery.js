@@ -63,7 +63,7 @@ function car(ctx, cx, gy, k, picks, angle, showPhys) {
   ctx.translate(cx, wy); ctx.rotate(-angle); ctx.translate(-cx, -wy);
   const wa = angle * 3.1;
   drawShape(ctx, rs, cx - C.AXLE_X * k, wy, k, wa, COLOR.red);
-  drawShape(ctx, bs, cx, wy + (bs.bbox.y0 + bs.th) * k, k, 0, COLOR.ink);
+  drawShape(ctx, bs, cx, wy + (bs.axleY) * k, k, 0, COLOR.ink);
   drawShape(ctx, fs_, cx + C.AXLE_X * k, wy, k, wa + 1, COLOR.red);
   if (showPhys) {
     // 物理碰撞体（胶囊的中线 + 半宽）用细线标出来对照
@@ -76,7 +76,7 @@ function car(ctx, cx, gy, k, picks, angle, showPhys) {
       }
       ctx.restore();
     };
-    segs(rs, cx - C.AXLE_X * k, wy, wa); segs(bs, cx, wy + (bs.bbox.y0 + bs.th) * k, 0); segs(fs_, cx + C.AXLE_X * k, wy, wa + 1);
+    segs(rs, cx - C.AXLE_X * k, wy, wa); segs(bs, cx, wy + (bs.axleY) * k, 0); segs(fs_, cx + C.AXLE_X * k, wy, wa + 1);
   }
   ctx.restore();
 }
@@ -92,7 +92,7 @@ function car(ctx, cx, gy, k, picks, angle, showPhys) {
   {
     const bs = buildShape('山', 'body'), fs_ = buildShape('飞', 'wheel'), k = 37.5, gy = 820, cx = 300;
     drawShape(ctx, fs_, cx + C.AXLE_X * k, gy - C.WHEEL_RADIUS * k * 1.7, k, 0.4, COLOR.red, 1.7);
-    drawShape(ctx, bs, cx, gy - C.WHEEL_RADIUS * k * 1.7 + (bs.bbox.y0 + bs.th) * k, k, 0, COLOR.ink);
+    drawShape(ctx, bs, cx, gy - C.WHEEL_RADIUS * k * 1.7 + (bs.axleY) * k, k, 0, COLOR.ink);
     drawShape(ctx, fs_, cx - C.AXLE_X * k * 1.2, gy - C.WHEEL_RADIUS * k * 1.7, k, 2.4, COLOR.red, 1.7);
     label(ctx, 'grow skill x1.7', cx - 60, gy + 6);
   }
