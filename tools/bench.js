@@ -1,10 +1,10 @@
-// 性能测试。iOS 小游戏没有 JIT，用 node --jitless 模拟：
-//   node --jitless tools/bench.js              全部
-//   node --jitless tools/bench.js physics      物理每帧（几关取平均，分开 planck 和我们自己的水、雨）
-//   node --jitless tools/bench.js recog        识别一次（中档模拟笔迹）
-//   node --jitless tools/bench.js prepare      识别器启动预处理（全部字）
-//   node --jitless tools/bench.js shape        buildShape 首次构建一个字（车身、轮子）
-//   node --jitless tools/bench.js draw         比赛画面画一帧（用 tools/ui-test.js 的 harness 和 @napi-rs/canvas；画面层要换引擎重写，只作参考）
+// 性能测试。iOS 小游戏没有 JIT，用 node 的 --jitless 模拟：
+//   npx tsx --jitless tools/bench.js              全部
+//   npx tsx --jitless tools/bench.js physics      物理每帧（几关取平均，分开 planck 和我们自己的水、雨）
+//   npx tsx --jitless tools/bench.js recog        识别一次（中档模拟笔迹）
+//   npx tsx --jitless tools/bench.js prepare      识别器启动预处理（全部字）
+//   npx tsx --jitless tools/bench.js shape        buildShape 首次构建一个字（车身、轮子）
+//   npx tsx --jitless tools/bench.js draw         比赛画面画一帧（用 tools/ui-test.js 的 harness 和 @napi-rs/canvas；画面层要换引擎重写，只作参考）
 // 不加 --jitless 就是电脑上有 JIT 的耗时。
 const glyphs = require('../js/core/glyphs.js');
 const { mulberry32 } = require('../js/core/rng.js');

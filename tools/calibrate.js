@@ -1,7 +1,7 @@
-// 读 verify.js 的结果（OUT=结果.json node tools/verify.js），给每关建议目标：
+// 读 verify.js 的结果（OUT=结果.json npx tsx tools/verify.js），给每关建议目标：
 //   两星时间 = 能过的组合里第 27% 快的用时；限时 = 中位用时 × 1.5；
 //   三星雨量 = 比「上面不开口的车身」接到的最多还多一点，同时看开口车身（口山凹回）能不能在两星时间内接到。
-//   node tools/calibrate.js 结果.json
+//   npx tsx tools/calibrate.js 结果.json
 const fs = require('fs');
 const OPEN = new Set(Array.from('口山凹回'));
 

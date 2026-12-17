@@ -1,7 +1,7 @@
 // 关卡验收：每关跑完整字池（不用道具）、默认的字、记下来的解法；要道具的关再用一个通用道具脚本跑完整字池。
-//   node tools/verify.js                 全部 24 关（多进程并行），最后打一张一行一关的表
-//   node tools/verify.js 3-2 3-3         只验这几关
-//   QUICK=1 node tools/verify.js         用小字池，快速看一眼
+//   npx tsx tools/verify.js                 全部 24 关（多进程并行），最后打一张一行一关的表
+//   npx tsx tools/verify.js 3-2 3-3         只验这几关
+//   QUICK=1 npx tsx tools/verify.js         用小字池，快速看一眼
 // 解法和通用脚本写在下面 SOL 里：开局三个字（后轮 车身 前轮）+ 按位置触发的道具脚本（格式见 sim.js）。
 const os = require('os');
 const path = require('path');
@@ -154,7 +154,7 @@ if (require.main === module) {
       const id = ids[next++];
       running++;
       let buf = '';
-      const p = spawn(process.execPath, [__filename, '--one', id], { env: process.env });
+      const p = spawn(process.execPath, [...process.execArgv, __filename, '--one', id], { env: process.env });   // execArgv：带上 tsx 的加载器，子进程才能 require TS
       p.stdout.on('data', d => { buf += d; });
       p.stderr.on('data', d => process.stderr.write(d));
       p.on('close', () => {

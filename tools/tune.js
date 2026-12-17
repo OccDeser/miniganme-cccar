@@ -1,8 +1,8 @@
 // 调关卡：把一批字的组合在某一关都跑一遍，看哪些能过、用时多少、接到多少雨。
-//   node tools/tune.js 1-3                  第一章第三关，不用道具，完整字池（15 轮 × 15 车身）
-//   node tools/tune.js 1-3 quick            小字池（6 × 6），迭代时用
-//   node tools/tune.js 3-2 full "8:ball"    每个组合都按这个道具脚本跑（脚本格式见 sim.js）
-//   node tools/tune.js 5                    也可以用总序号（从 0 开始）
+//   npx tsx tools/tune.js 1-3                  第一章第三关，不用道具，完整字池（15 轮 × 15 车身）
+//   npx tsx tools/tune.js 1-3 quick            小字池（6 × 6），迭代时用
+//   npx tsx tools/tune.js 3-2 full "8:ball"    每个组合都按这个道具脚本跑（脚本格式见 sim.js）
+//   npx tsx tools/tune.js 5                    也可以用总序号（从 0 开始）
 // 前后轮用同一个字。
 const { run } = require('./sim.js');
 const { LEVELS } = require('../js/core/session.js');

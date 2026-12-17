@@ -1,4 +1,4 @@
-// 零件的“水性”，给界面用：traits(spec, role) 用 water.js 同一套公式静态地算，不跑物理。spec 是字或一笔画 { pts }。
+// 零件的“水性”，给界面用：traits(spec, role) 用 water.ts 同一套公式静态地算，不跑物理。spec 是字或一笔画 { pts }。
 //   车身（role = 'body'）：配一对参考轮子（半径 0.8 米的圆轮）放进深水里，找浮力 = 重力的平衡吃水。
 //     浮沉：浮 = 槽里灌满水也浮着（靠封闭气舱）；半浮 = 槽是空的才浮，接多了雨、槽沿没进水里就会进水沉下去；沉 = 怎么都沉
 //     吃水：车身最低点在水面下多深（浅 / 中 / 深）
@@ -7,25 +7,38 @@
 //     划水：轴在水下 0.5 米、车速 1 米/秒、按电机转速转一圈，平均往前推多大力（弱 / 中 / 强）
 //     平地抓地：在平地上滚一圈，轴心忽高忽低多少（平稳 / 一般 / 颠簸）；鼓形的轮子还会浮
 // 返回的对象是缓存的，别改它。形状无效时返回 null。
-const C = require('./config.js');
-const water = require('./water.js');
-const { buildShape, fromStroke, partShape } = require('./shape.js');
+// （#18 换物理引擎以后要重写，类型先从简）
+import C = require('./config');
+import * as water from './water';
+import { fromStroke, partShape } from './shape';
+import type { HoldComp } from './water';
+import type { PartSpec, Pt, Role, Shape, ShapeRole } from './types';
+
+export interface BodyTraits {
+  role: 'body'; 浮沉: '浮' | '半浮' | '沉'; 吃水: string; 接雨量: string;
+  draft: number | null; rain: number; capacity: number; text: string;
+}
+export interface WheelTraits {
+  role: 'wheel'; 划水: string; 平地抓地: string; 浮: boolean;
+  thrust: number; torque: number; bump: number; text: string;
+}
+export type Traits = BodyTraits | WheelTraits;
 
 const G = water.G;
 // 算车身浮沉时配的参考轮子：半径 0.8 米的圆
-const REF_WHEEL = () => fromStroke(Array.from({ length: 61 }, (_, i) => [0.8 * Math.cos(i / 60 * 2 * Math.PI), 0.8 * Math.sin(i / 60 * 2 * Math.PI)]), 'wheel');
+const REF_WHEEL = () => fromStroke(Array.from({ length: 61 }, (_, i): Pt => [0.8 * Math.cos(i / 60 * 2 * Math.PI), 0.8 * Math.sin(i / 60 * 2 * Math.PI)]), 'wheel')!;
 const PADDLE_DEPTH = 0.5;     // 算划水时轴在水下多深（浮着的车大概这么深）
 const PADDLE_V = 1.0;         // 算划水时车速
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const level = (v, a, b, s) => (v >= b ? s[2] : v >= a ? s[1] : s[0]);
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const level = (v: number, a: number, b: number, s: string | string[]) => (v >= b ? s[2] : v >= a ? s[1] : s[0]);
 
-const cache = new Map();
+const cache = new Map<string | null, Traits | null>();
 
-function traits(spec, role) {
+export function traits(spec: PartSpec, role: Role | ShapeRole): Traits | null {
   const wheel = role !== 'body';
   const sh = partShape(spec, wheel ? 'wheel' : 'body');
   const key = sh && (sh.id || ((wheel ? 'w' : 'b') + sh.char));
-  if (sh && cache.has(key)) return cache.get(key);
+  if (sh && cache.has(key)) return cache.get(key)!;
   const t = sh ? (wheel ? wheelTraits(sh) : bodyTraits(sh)) : null;
   cache.set(key, t);
   return t;
@@ -34,9 +47,9 @@ function traits(spec, role) {
 // ---------------------------------------------------------------- 车身
 
 // 水面在车身局部高度 L（车端正）时整车受的浮力（牛）。comps：哪些凹槽是空的（排开的水算浮力）
-function lift(bs, ws, L, comps) {
+function lift(bs: Shape, ws: Shape, L: number, comps: HoldComp[] | null) {
   const ib = water.info(bs), iw = water.info(ws);
-  const part = (sh, dy, mass, nInk) => {
+  const part = (sh: Shape, dy: number, mass: number, nInk: number) => {
     let F = 0;
     const a = sh.cell * sh.cell, inkF = mass * G / C.INK_SG / nInk;
     for (let i = 0; i < sh.cells.n; i++) {
@@ -61,7 +74,7 @@ function lift(bs, ws, L, comps) {
 }
 
 // 平衡水位（车身局部高度）；浮不起来返回 null
-function waterline(bs, ws, comps) {
+function waterline(bs: Shape, ws: Shape, comps: HoldComp[] | null) {
   const W = (bs.mass + 2 * ws.mass) * G;
   let lo = bs.bbox.y0 - 2 * ws.reach, hi = bs.bbox.y1 + bs.th;
   if (lift(bs, ws, hi, comps) < W) return null;
@@ -69,26 +82,26 @@ function waterline(bs, ws, comps) {
   return (lo + hi) / 2;
 }
 
-function bodyTraits(bs) {
+function bodyTraits(bs: Shape): BodyTraits {
   const ws = REF_WHEEL();
   const bin = water.holdAt(bs, 0);
   const Lsealed = waterline(bs, ws, null);    // 槽里灌满了水：只剩墨和气舱
   // 槽是空的：槽沿在水面以下的槽会灌满，不算；去掉之后车更沉，可能又淹掉别的槽，算到不变为止
-  let dry = bin.comps, Lempty = null;
+  let dry = bin.comps, Lempty: number | null = null;
   for (;;) {
     Lempty = dry.length ? waterline(bs, ws, dry) : Lsealed;
     if (Lempty == null) break;
-    const keep = dry.filter(o => o.rimH > Lempty);
+    const keep = dry.filter(o => o.rimH > Lempty!);
     if (keep.length === dry.length) break;
     dry = keep;
   }
-  let float, L;
+  let float: BodyTraits['浮沉'], L: number | null;
   if (Lsealed != null) { float = '浮'; L = Lempty != null ? Lempty : Lsealed; }
   else if (Lempty != null) { float = '半浮'; L = Lempty; }
   else { float = '沉'; L = null; }
   const draft = L == null ? null : L - bs.bbox.y0;
   const drops = Math.round(bin.cap / C.DROP_VOLUME);
-  const t = {
+  const t: BodyTraits = {
     role: 'body',
     浮沉: float,
     吃水: draft == null ? '沉底' : level(draft, 0.6, 0.8, '浅中深'),
@@ -96,6 +109,7 @@ function bodyTraits(bs) {
     draft,                 // 米；沉的是 null
     rain: drops,           // 端正时最多盛多少滴
     capacity: bin.cap,     // 平方米
+    text: '',
   };
   t.text = (float === '沉' ? '沉' : float + ' · 吃水' + t.吃水) + ' · 接雨' + t.接雨量;
   return t;
@@ -103,7 +117,7 @@ function bodyTraits(bs) {
 
 // ---------------------------------------------------------------- 轮子
 
-function wheelTraits(ws) {
+function wheelTraits(ws: Shape): WheelTraits {
   // 划水：转一圈的平均推力
   const P = water.info(ws).pieces, o = { fx: 0, fy: 0, tq: 0 }, N = 72;
   let fx = 0, tq = 0;
@@ -127,7 +141,7 @@ function wheelTraits(ws) {
   let air = 0;
   for (let i = 0; i < ws.cells.n; i++) if (ws.cells.kind[i] === 2) air++;
   air *= ws.cell * ws.cell;
-  const t = {
+  const t: WheelTraits = {
     role: 'wheel',
     划水: level(fx, 1.2, 2.8, '弱中强'),
     平地抓地: level(-bump, -0.42, -0.3, ['颠簸', '一般', '平稳']),
@@ -135,9 +149,9 @@ function wheelTraits(ws) {
     thrust: fx,            // 牛
     torque: tq,            // 牛·米，水拖着轮子转的阻力矩（电机最多 MOTOR_TORQUE）
     bump,                  // 轴心起伏 / 半径
+    text: '',
   };
   t.text = '划水' + t.划水 + ' · 平地' + t.平地抓地 + (t.浮 ? ' · 会浮' : '');
   return t;
 }
 
-module.exports = { traits };

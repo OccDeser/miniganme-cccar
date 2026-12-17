@@ -1,8 +1,8 @@
 // 水性表：代表性的字组合放进标准水池（平路 8 米 → 水池宽 22 米深 1.8 米 → 平路 20 米），
-// 看浮沉、吃水、过池用时。改了 config.js 里水的参数之后跑一遍，和 traits.js 给玩家看的“水性”对一对。
-//   node tools/water-table.js            全部（车身表、轮子表、车身 × 轮子过池用时、接雨上坡）
-//   node tools/water-table.js --quick    只要车身表和轮子表
-//   node --jitless tools/water-table.js --bench   物理每步耗时（无 JIT，接近手机上的小游戏）
+// 看浮沉、吃水、过池用时。改了 config.ts 里水的参数之后跑一遍，和 traits.ts 给玩家看的“水性”对一对。
+//   npx tsx tools/water-table.js            全部（车身表、轮子表、车身 × 轮子过池用时、接雨上坡）
+//   npx tsx tools/water-table.js --quick    只要车身表和轮子表
+//   npx tsx --jitless tools/water-table.js --bench   物理每步耗时（无 JIT，接近手机上的小游戏）
 const path = require('path');
 const C = require('../js/core/config.js');
 const { createSession } = require('../js/core/session.js');

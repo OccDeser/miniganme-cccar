@@ -1,7 +1,7 @@
 // 物理回归检查：跑一批局面（各关、不同的字、道具、技能、无尽模式），逐帧记下车的位置、角度、速度、水量、雨滴，
 // 算成一个指纹。优化物理、雨、字形之后，指纹必须和优化前完全一样（逐位相等，不是“差不多”）。
-//   node tools/phys-check.js            打印每个局面的结果和指纹
-//   node tools/phys-check.js > a.txt     改代码前存一份，改完再跑一份，diff 两个文件
+//   npx tsx tools/phys-check.js            打印每个局面的结果和指纹
+//   npx tsx tools/phys-check.js > a.txt     改代码前存一份，改完再跑一份，diff 两个文件
 const { createSession, LEVELS } = require('../js/core/session.js');
 const { makeEndless } = require('../js/core/endless.js');
 const { skillOf } = require('../js/core/skills.js');

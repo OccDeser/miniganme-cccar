@@ -1,4 +1,4 @@
-// 水的物理。和画面、平台无关：physics.js 每步调用，traits.js 用同一套公式给玩家算字的特点。
+// 水的物理。和画面、平台无关：physics.ts 每步调用，traits.ts 用同一套公式给玩家算字的特点。
 // 单位：米、秒、千克；二维世界里“面积”代替体积。
 //
 // 浮力：每个浸没的格子按排开的水受向上的力，力加在格子上（所以有扶正力矩）。
@@ -17,15 +17,26 @@
 // 凹槽里的水（接雨、进水）：按格子记水量。每步按“有效重力”的方向（重力 − 车的加速度，经过阻尼弹簧，
 //   所以会滞后、会晃），把每个连通的槽里的水从低往高重新灌一遍：水面总是一条直线，
 //   超过槽沿的部分洒出去，水的重量加在水实际所在的位置。
-const C = require('./config.js');
+// （#18 会把水换成物理引擎里的粒子，这个文件的类型先从简）
+import C = require('./config');
+import type { Part, Pool, Shape } from './types';
 
-const G = 10;
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// 划水小段（局部坐标）：中点、法线、长度、两侧是不是封闭空腔
+export interface Pieces { n: number; x: Float32Array; y: Float32Array; nx: Float32Array; ny: Float32Array; l: Float32Array; f: Uint8Array }
+// 字形的附加数据（懒算，挂在 shape.water 上）
+export interface WaterInfo { nInk: number; reach: number; pieces: Pieces }
+// 某个倾角下的一个槽（见 floodBin）
+export interface HoldComp { idx: Int32Array; x: Float32Array; y: Float32Array; h: Float32Array; rim: number; rimX: number; rimY: number; rimH: number; cap: number }
+export interface HoldBin { phi: number; comps: HoldComp[]; comp: Int16Array; cap: number }
+export interface Forces { fx: number; fy: number; tq: number }
+
+export const G = 10;
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 // ---------------------------------------------------------------- 字形的附加数据（懒算，挂在 shape 上）
 
 // 墨格数、离原点最远的格子、划水小段
-function info(sh) {
+export function info(sh: Shape): WaterInfo {
   if (sh.water) return sh.water;
   let nInk = 0, reach = 0;
   for (let i = 0; i < sh.cells.n; i++) {
@@ -35,11 +46,11 @@ function info(sh) {
   // 划水小段：每一笔切成不长于 PADDLE_PIECE 的小段，记中点、法线、长度（局部坐标）、
   // 两侧是不是封闭空腔（0 两边都是外面的水：桨叶；1 一边是空腔：鼓的外圈；2 两边都是空腔：鼓里面）。
   // 紧挨着鼓、出头不多的笔画头（口 的四个角）也算鼓的外圈，不算桨叶
-  const g = sh.grid, kindAt = (x, y) => {
+  const g = sh.grid, kindAt = (x: number, y: number) => {
     const i = Math.floor((x - g.x0) / sh.cell), j = Math.floor((y - g.y0) / sh.cell);
     return i < 0 || j < 0 || i >= g.nx || j >= g.ny ? 0 : g.kind[j * g.nx + i];
   };
-  const side = (x, y, nx, ny) => {
+  const side = (x: number, y: number, nx: number, ny: number) => {
     for (const d of [sh.th + sh.cell * 0.6, sh.th + sh.cell * 1.6]) {
       const k = kindAt(x + nx * d, y + ny * d);
       if (k !== 1) return k === 2 ? 1 : 0;
@@ -47,11 +58,11 @@ function info(sh) {
     return 0;
   };
   const R = sh.th + sh.cell * C.PADDLE_STUB;
-  const nearDrum = (x, y) => {
+  const nearDrum = (x: number, y: number) => {
     for (let a = 0; a < 8; a++) if (kindAt(x + R * Math.cos(a * Math.PI / 4), y + R * Math.sin(a * Math.PI / 4)) === 2) return true;
     return false;
   };
-  const px = [], py = [], pnx = [], pny = [], pl = [], pf = [];
+  const px: number[] = [], py: number[] = [], pnx: number[] = [], pny: number[] = [], pl: number[] = [], pf: number[] = [];
   for (const s0 of sh.segs) {
     const dx = s0[2] - s0[0], dy = s0[3] - s0[1], len = Math.hypot(dx, dy);
     if (len < 1e-6) continue;
@@ -76,20 +87,20 @@ function info(sh) {
 
 const BIN = C.HOLD_BIN * Math.PI / 180;
 const NBIN = Math.round(2 * Math.PI / BIN);
-const binOf = phi => { let b = Math.round(phi / BIN) % NBIN; return b < 0 ? b + NBIN : b; };
+const binOf = (phi: number) => { let b = Math.round(phi / BIN) % NBIN; return b < 0 ? b + NBIN : b; };
 
 // phi：水面法线相对车身“上”方向的角度（逆时针为正）。车身不晃、水面水平时 phi = −车身角度。
 // 返回这个倾角下的各个槽：{ comps: [{ idx 格子序号（从低到高）, x, y 局部坐标, h 高度, rim 槽沿格, rimX, rimY, rimH, cap 容量 }], comp 每格属于第几个槽（从 1 起，0 不是槽）, cap 总容量 }
 // 只给车身用。容量、水量都是未缩放的局部面积。
-function holdAt(sh, phi) {
-  const cache = sh.holdBins || (sh.holdBins = new Array(NBIN));
+export function holdAt(sh: Shape, phi: number): HoldBin {
+  const cache = sh.holdBins || (sh.holdBins = new Array<HoldBin>(NBIN));
   const b = binOf(phi);
   return cache[b] || (cache[b] = floodBin(sh, b * BIN));
 }
 
 // 优先泛洪：从网格四边往里灌，每格的“水位” = 从外面走到这格的路径上最高点的最小值。
 // 水位比格子本身高的就是能盛水的格子（在这个倾角下）。
-function floodBin(sh, phi) {
+function floodBin(sh: Shape, phi: number): HoldBin {
   const g = sh.grid, nx = g.nx, ny = g.ny, n = nx * ny, cs = sh.cell, K = g.kind;
   const sn = Math.sin(phi), c = Math.cos(phi);
   const H = new Float64Array(n), lev = new Float64Array(n), seen = new Uint8Array(n);
@@ -99,7 +110,7 @@ function floodBin(sh, phi) {
   // 二叉最小堆
   const hk = new Float64Array(n), hv = new Int32Array(n);
   let hn = 0;
-  const push = (v, key) => {
+  const push = (v: number, key: number) => {
     let i = hn++;
     while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= key) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; }
     hk[i] = key; hv[i] = v;
@@ -117,10 +128,10 @@ function floodBin(sh, phi) {
     hk[i] = key; hv[i] = v;
     return top;
   };
-  const seed = k => { if (!seen[k] && K[k] !== 1) { seen[k] = 1; lev[k] = H[k]; push(k, H[k]); } };
+  const seed = (k: number) => { if (!seen[k] && K[k] !== 1) { seen[k] = 1; lev[k] = H[k]; push(k, H[k]); } };
   for (let i = 0; i < nx; i++) { seed(i); seed((ny - 1) * nx + i); }
   for (let j = 1; j < ny - 1; j++) { seed(j * nx); seed(j * nx + nx - 1); }
-  const visit = (q, L) => { if (!seen[q] && K[q] !== 1) { seen[q] = 1; lev[q] = L > H[q] ? L : H[q]; push(q, lev[q]); } };
+  const visit = (q: number, L: number) => { if (!seen[q] && K[q] !== 1) { seen[q] = 1; lev[q] = L > H[q] ? L : H[q]; push(q, lev[q]); } };
   while (hn) {
     const k = pop(), L = lev[k], i = k % nx;
     if (i > 0) visit(k - 1, L);
@@ -131,7 +142,7 @@ function floodBin(sh, phi) {
   const wet = new Uint8Array(n);
   for (let k = 0; k < n; k++) if (seen[k] && lev[k] > H[k] + 1e-9) wet[k] = 1;
   // 连通块 = 一个个槽
-  const comp = new Int16Array(n), comps = [], a = cs * cs;
+  const comp = new Int16Array(n), comps: HoldComp[] = [], a = cs * cs;
   let capAll = 0;
   for (let k0 = 0; k0 < n; k0++) {
     if (!wet[k0] || comp[k0]) continue;
@@ -139,7 +150,7 @@ function floodBin(sh, phi) {
     comp[k0] = id;
     let rim = -1;
     while (stack.length) {
-      const k = stack.pop(), i = k % nx;
+      const k = stack.pop() as number, i = k % nx;
       for (const q of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k >= nx ? k - nx : -1, k < n - nx ? k + nx : -1]) {
         if (q < 0 || K[q] === 1) continue;
         if (wet[q]) { if (!comp[q]) { comp[q] = id; cells.push(q); stack.push(q); } }
@@ -163,7 +174,7 @@ function floodBin(sh, phi) {
 }
 
 // 水面在高度 L 时槽里有多少水：每个格子在 [h − cs/2, h + cs/2] 之间线性地被淹没
-function volumeAt(o, L, cs) {
+export function volumeAt(o: HoldComp, L: number, cs: number): number {
   let v = 0;
   for (let t = 0; t < o.h.length; t++) {
     const f = (L - o.h[t]) / cs + 0.5;
@@ -174,14 +185,14 @@ function volumeAt(o, L, cs) {
 }
 
 // 水量 V 对应的水面高度
-function levelOf(o, V, cs) {
+export function levelOf(o: HoldComp, V: number, cs: number): number {
   let lo = o.h[0] - cs / 2, hi = o.rimH;
   for (let it = 0; it < 24; it++) { const m = (lo + hi) / 2; if (volumeAt(o, m, cs) < V) lo = m; else hi = m; }
   return (lo + hi) / 2;
 }
 
 // 车身倾斜 angle（水面水平）时凹槽总共能盛多少水（局部面积，未缩放）
-function capacity(sh, angle) {
+export function capacity(sh: Shape, angle: number): number {
   if (!sh.grid) return 0;
   return holdAt(sh, -angle).cap;
 }
@@ -194,7 +205,7 @@ const colX = new Float32Array(NB), rowY = new Float32Array(NB);
 
 // 一个部件（车身或轮子）在水池 pool 里受的力：浮力 + 车身阻力 或 轮子划水。
 // buoyMul：浮力倍数（浮舟技能）。返回 { fx, fy, tq（绕质心）, n 浸没格子数 }，对象复用，别存着
-function partForces(part, pool, buoyMul) {
+export function partForces(part: Part, pool: Pool, buoyMul: number) {
   out.fx = 0; out.fy = 0; out.tq = 0; out.n = 0;
   const b = part.body, sh = part.shape, s = part.scale, inf = info(sh);
   const pos = b.getPosition(), lvl = pool.level;
@@ -250,7 +261,7 @@ function partForces(part, pool, buoyMul) {
 // 轮子划水。ox, oy 轴心；c, sn 轮子转角；cmx, cmy 质心；vx0, vy0, w 速度、角速度；lvl 水面。力累加到 o
 // 每一小段先按“只平移”算一遍（像船身一样被拖着走的阻力，到哪儿都有），再按“平移 + 转动”算一遍（划水），
 // 两者之间按离水面的深度插值：越靠近水面，转动推的水越容易往上让开，越接近只平移的情况。
-function paddle(P, s, ox, oy, c, sn, cmx, cmy, vx0, vy0, w, lvl, o) {
+export function paddle(P: Pieces, s: number, ox: number, oy: number, c: number, sn: number, cmx: number, cmy: number, vx0: number, vy0: number, w: number, lvl: number, o: Forces) {
   const q = 0.5 * C.WATER_DENSITY * C.PADDLE_CD, qs = 0.5 * C.WATER_DENSITY * C.PADDLE_SKIN;
   let fx = 0, fy = 0, tq = 0;
   for (let i = 0; i < P.n; i++) {
@@ -282,7 +293,14 @@ function paddle(P, s, ox, oy, c, sn, cmx, cmy, vx0, vy0, w, lvl, o) {
 
 // ---------------------------------------------------------------- 凹槽里的水
 
-function createHold() {
+export interface Hold {
+  shape: Shape | null; w: Float32Array | null; total: number;
+  psi: number; psiV: number; psiT: number;
+  ax: number; ay: number; vx: number | null; vy: number | null;
+  bin: HoldBin | null; phi: number; vol: number[]; comX: number; comY: number;
+}
+
+export function createHold(): Hold {
   return {
     shape: null, w: null,     // 每格的水量（局部面积）
     total: 0,                 // 总水量（局部面积，未缩放）
@@ -294,9 +312,9 @@ function createHold() {
   };
 }
 
-function resetHold(h) { if (h.w) h.w.fill(0); h.total = 0; h.vol.length = 0; h.vx = null; }
+export function resetHold(h: Hold) { if (h.w) h.w.fill(0); h.total = 0; h.vol.length = 0; h.vx = null; }
 
-function bind(h, sh) {
+function bind(h: Hold, sh: Shape) {
   if (h.shape === sh) return;
   h.shape = sh; h.w = new Float32Array(sh.grid.nx * sh.grid.ny); h.total = 0; h.bin = null; h.vol.length = 0;
 }
@@ -305,13 +323,13 @@ const hres = { fx: 0, fy: 0, tq: 0, spilled: 0, sx: 0, sy: 0, water: 0 };
 
 // 每步一次（在 world.step 之前）。part：车身；pool：车身所在的水池（没有就 null）。
 // 返回 { fx, fy, tq（绕质心）, spilled 本步洒出的水（世界面积）, sx, sy 从哪儿洒的, water 现在的水量（世界面积） }
-function holdStep(h, part, pool, dt, buoyMul) {
+export function holdStep(h: Hold, part: Part, pool: Pool | null, dt: number, buoyMul: number) {
   const b = part.body, sh = part.shape, s = part.scale, s2 = s * s;
   bind(h, sh);
   hres.fx = 0; hres.fy = 0; hres.tq = 0; hres.spilled = 0; hres.water = 0;
   const v = b.getLinearVelocity(), ang = b.getAngle();
   // 晃动：有效重力 = 重力 − 车的加速度；水面法线向它靠拢，阻尼弹簧，所以会滞后、会来回晃
-  if (h.vx == null) { h.vx = v.x; h.vy = v.y; }
+  if (h.vx == null || h.vy == null) { h.vx = v.x; h.vy = v.y; }   // vy 总跟着 vx 一起设，多查一个 vy 只是给类型检查看
   const k = Math.min(1, dt / C.SLOSH_SMOOTH);
   h.ax += ((v.x - h.vx) / dt - h.ax) * k; h.ay += ((v.y - h.vy) / dt - h.ay) * k;
   h.vx = v.x; h.vy = v.y;
@@ -327,7 +345,7 @@ function holdStep(h, part, pool, dt, buoyMul) {
   // 没水、也不在水边：不用算槽
   const inPool = pool && pos.y - info(sh).reach * s < pool.level;
   if (h.total <= 0 && !inPool) { h.bin = null; return hres; }
-  const bin = holdAt(sh, h.phi), comps = bin.comps, cs = sh.cell, W = h.w;
+  const bin = holdAt(sh, h.phi), comps = bin.comps, cs = sh.cell, W = h.w!;
   h.bin = bin;
   // 1. 每个槽里现有的水；不在任何槽里的水（倾斜后到了槽沿以上）洒出去
   let kept = 0, spill = 0, spx = 0, spy = 0;
@@ -401,7 +419,7 @@ function holdStep(h, part, pool, dt, buoyMul) {
 }
 
 // 雨滴落在世界坐标 (wx, wy)：0 没碰到车身，1 打在笔画上，2 接住了，3 落进槽里但槽满了
-function catchRain(h, part, wx, wy, vol) {
+export function catchRain(h: Hold, part: Part, wx: number, wy: number, vol: number): 0 | 1 | 2 | 3 {
   const b = part.body, sh = part.shape, s = part.scale, g = sh.grid;
   if (!g) return 0;
   const p = b.getPosition(), an = b.getAngle(), c = Math.cos(an), sn = Math.sin(an);
@@ -417,34 +435,34 @@ function catchRain(h, part, wx, wy, vol) {
   if (!id) return 0;
   const o = bin.comps[id - 1], add = vol / (s * s);
   let V = 0;
-  for (let t = 0; t < o.idx.length; t++) V += h.w[o.idx[t]];
+  for (let t = 0; t < o.idx.length; t++) V += h.w![o.idx[t]];
   if (V + add > o.cap) return 3;
-  h.w[o.idx[0]] += add; h.total += add;
+  h.w![o.idx[0]] += add; h.total += add;
   return 2;
 }
 
 // 往槽里加水（工具、测试用）：加到最大的那个槽
-function addWater(h, part, vol) {
+export function addWater(h: Hold, part: Part, vol: number): number {
   bind(h, part.shape);
   const bin = holdAt(part.shape, h.phi);
-  let best = null;
+  let best: HoldComp | null = null;
   for (const o of bin.comps) if (!best || o.cap > best.cap) best = o;
   if (!best) return 0;
   const add = vol / (part.scale * part.scale);
-  h.w[best.idx[0]] += add; h.total += add;
+  h.w![best.idx[0]] += add; h.total += add;
   return vol;
 }
 
 // 画面用：槽里每一块水的多边形和水面线（世界坐标）。[{ poly: [x0, y0, x1, y1, ...], line: [x0, y0, x1, y1] }]
 // level：车所在水池的水面高度（没有就不传）。槽沿已经没在池水里的槽和池子连成一片，不单独画
-function holdShapes(h, part, level) {
-  const res = [];
+export function holdShapes(h: Hold, part: Part, level?: number | null) {
+  const res: { poly: number[]; line: number[] }[] = [];
   if (!h.bin || h.total <= 0) return res;
   const b = part.body, s = part.scale, cs = part.shape.cell;
   const p = b.getPosition(), an = b.getAngle(), c = Math.cos(an), sn = Math.sin(an);
   const phi = h.bin.phi, pc = Math.cos(phi), ps = Math.sin(phi);
   // (u 沿水面, 高度) → 局部 → 世界
-  const toW = (u, hh, arr) => {
+  const toW = (u: number, hh: number, arr: number[]) => {
     const x = (u * pc - hh * ps) * s, y = (u * ps + hh * pc) * s;
     arr.push(p.x + c * x - sn * y, p.y + sn * x + c * y);
   };
@@ -455,26 +473,25 @@ function holdShapes(h, part, level) {
     const L = levelOf(o, V, cs);
     // 按 u 分列，每列取最低的格子底，得到水底的轮廓
     let u0 = Infinity, u1 = -Infinity;
-    const cols = new Map();
+    const cols = new Map<number, number>();
     for (let t = 0; t < o.h.length; t++) {
       if (o.h[t] - cs / 2 >= L) break;
       const u = o.x[t] * pc + o.y[t] * ps;
       if (u < u0) u0 = u; if (u > u1) u1 = u;
       const key = Math.round(u / cs), bot = o.h[t] - cs / 2;
-      if (!cols.has(key) || bot < cols.get(key)) cols.set(key, bot);
+      if (!cols.has(key) || bot < cols.get(key)!) cols.set(key, bot);
     }
     if (u0 > u1) return;
     const keys = Array.from(cols.keys()).sort((x, y) => y - x);
-    const poly = [], line = [];
+    const poly: number[] = [], line: number[] = [];
     toW(u0 - cs / 2, L, poly); toW(u1 + cs / 2, L, poly);
     // 两头的列伸到半格外，贴住槽壁
-    toW(u1 + cs / 2, Math.min(L, cols.get(keys[0])), poly);
-    for (const key of keys) toW(key * cs, Math.min(L, cols.get(key)), poly);
-    toW(u0 - cs / 2, Math.min(L, cols.get(keys[keys.length - 1])), poly);
+    toW(u1 + cs / 2, Math.min(L, cols.get(keys[0])!), poly);
+    for (const key of keys) toW(key * cs, Math.min(L, cols.get(key)!), poly);
+    toW(u0 - cs / 2, Math.min(L, cols.get(keys[keys.length - 1])!), poly);
     toW(u0 - cs / 2, L, line); toW(u1 + cs / 2, L, line);
     res.push({ poly, line });
   });
   return res;
 }
 
-module.exports = { info, holdAt, capacity, volumeAt, levelOf, partForces, paddle, createHold, resetHold, holdStep, catchRain, addWater, holdShapes, G };

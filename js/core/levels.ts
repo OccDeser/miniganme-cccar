@@ -10,17 +10,21 @@
 // 关卡字段：name 关名；tip 开局提示；start 默认的三个字（玩家开局前可以改）；items 开局带的道具；
 //   targetTime 两星时间；targetRain 三星需要接到的雨滴数；timeLimit 超时失败；teach 新手引导（'basics' 或 'items'）
 //
-// 设计时摸到的规律（node tools/probe.js 可以复查）：
+// 设计时摸到的规律（npx tsx tools/probe.js 可以复查）：
 //   坑 宽2 深0.9 大多能过；宽2.5 深1.1 十字轮常卡住；宽3 深1.6 不用道具谁也过不去
 //   台阶 高0.5 几乎都能上；高0.9 一半；单级高1.3 以上要靠道具
 //   大山丘（起伏2.2）口日田凹回这类高车身会翻，一人王工这类扁车身稳
 //   深水（宽30 深2.6）口回田日当轮子划得最快；十字轮配封闭车身能浮，配一舟人沉底很慢
 //   接雨：山、凹、口、回这类上面开口的车身接得多；一、田、人几乎接不到（飞、水当车身也能接不少）
 //   道具：球持续 6 秒、约滚 40 米，两个要用球的坑要隔开 45 米以上；墙高 1.5 要变大或飞，球得贴着墙用
-//   第三、四章每关的解法记在 tools/verify.js 的 SOL 里，改了地形要重跑 node tools/verify.js
-const S = () => ({ front: '十', rear: '十', body: '一' });   // 默认的三个字，每关一份
+//   第三、四章每关的解法记在 tools/verify.js 的 SOL 里，改了地形要重跑 npx tsx tools/verify.js
+//
+// 导出的是关卡列表本身（数组，上面挂着 CHAPTERS），游戏层的 JS 直接 require 它当数组用，所以用 export =
+import type { Chapter, Level, Setup } from './types';
 
-const CHAPTERS = [
+const S = (): Setup => ({ front: '十', rear: '十', body: '一' });   // 默认的三个字，每关一份
+
+const CHAPTERS: Chapter[] = [
   {
     name: '第一章 · 字有形',
     desc: '字的形状决定轮子和车身：坑、台阶、山丘、雨',
@@ -476,11 +480,10 @@ const CHAPTERS = [
 ];
 
 // 摊平成一个列表：每关带上 chapter（章节序号）、index（在章节里的序号）和 id（如 1-3）
-const LEVELS = [];
+const LEVELS: Level[] = [];
 CHAPTERS.forEach((c, ci) => c.levels.forEach((lv, li) => {
   lv.chapter = ci; lv.index = li; lv.id = (ci + 1) + '-' + (li + 1);
   LEVELS.push(lv);
 }));
 
-module.exports = LEVELS;
-module.exports.CHAPTERS = CHAPTERS;
+export = Object.assign(LEVELS, { CHAPTERS });

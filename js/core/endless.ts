@@ -1,24 +1,25 @@
 // 无尽模式和每日挑战：按种子随机拼地形，越往后越难；每隔几段放一个道具箱。
 // 每日挑战的种子是日期，同一天所有人跑的是同一条路。
-const { mulberry32 } = require('./rng.js');
+import { mulberry32 } from './rng';
+import type { FlatSeg, Level, LevelSegment } from './types';
 
 const LENGTH = 3000;   // 生成这么长；正常玩不到头
 
-function segLen(s) {
+function segLen(s: LevelSegment): number {
   if (s.t === 'flat' || s.t === 'slope' || s.t === 'hills') return s.len;
   if (s.t === 'steps') return s.n * s.w;
   return s.w;
 }
 
-const r1 = v => Math.round(v * 10) / 10;
+const r1 = (v: number) => Math.round(v * 10) / 10;
 
-function makeCourse(seed, name) {
+function makeCourse(seed: number, name: string): Level {
   const rnd = mulberry32(seed);
-  const segs = [{ t: 'flat', len: 16 }];
+  const segs: LevelSegment[] = [{ t: 'flat', len: 16 }];
   let dist = 16, obstacles = 0, lastType = '';
   while (dist < LENGTH) {
     const d = Math.min(1, dist / 1200);   // 难度 0–1，1200 米后封顶
-    let s, r = rnd();
+    let s!: LevelSegment, r = rnd();
     // 同一种地形不连着出现
     for (let tries = 0; tries < 3; tries++) {
       if (r < 0.17) s = { t: 'slope', len: r1(10 + rnd() * 8), rise: r1((rnd() < 0.55 ? 1 : -1) * (1.5 + d * 3.5)) };
@@ -36,7 +37,7 @@ function makeCourse(seed, name) {
     dist += segLen(s);
     obstacles++;
     // 地形之间留一段平路，越往后越短；每三段放一个道具箱
-    const flat = { t: 'flat', len: r1(4 + (1 - d) * 6 + rnd() * 4) };
+    const flat: FlatSeg = { t: 'flat', len: r1(4 + (1 - d) * 6 + rnd() * 4) };
     if (s.rain && rnd() < 0.5) flat.rain = true;
     if (obstacles % 3 === 0) {
       const q = rnd();
@@ -57,14 +58,11 @@ function makeCourse(seed, name) {
 }
 
 // 今天的日期数字，如 20261217
-function today(now) {
+export function today(now?: number | Date): number {
   const d = now ? new Date(now) : new Date();
   return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 }
 
-module.exports = {
-  ENDLESS_STUCK_END: 10,
-  makeEndless: seed => makeCourse(seed, '无尽之路'),
-  makeDaily: day => makeCourse(day * 7 + 13, '每日挑战 · ' + String(day).slice(4, 6) + '月' + String(day).slice(6) + '日'),
-  today,
-};
+export const ENDLESS_STUCK_END = 10;
+export const makeEndless = (seed: number): Level => makeCourse(seed, '无尽之路');
+export const makeDaily = (day: number): Level => makeCourse(day * 7 + 13, '每日挑战 · ' + String(day).slice(4, 6) + '月' + String(day).slice(6) + '日');
