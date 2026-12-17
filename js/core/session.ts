@@ -1,29 +1,39 @@
-// 一局游戏的规则：开局前定好三个字，中途只能靠道具改变（换字、球、技能），路上能捡道具箱；计时、接雨、终点和评星。
+// 一局游戏的规则：开局前定好三个零件，中途只能靠道具改变（重画、球、装置），路上能捡道具箱；计时、接雨、终点和评星。
+// 雨和水都是物理引擎里的粒子（physics.ts、fluid.ts）；“接到的雨” = 终点时车身凹槽里的水粒子数。
 // 不依赖画面和平台，可以在 node 里直接跑。
 import C = require('./config');
 import LEVELS = require('./levels');
 import { skillOf } from './skills';
 import { buildTerrain } from './terrain';
 import { createPhysics } from './physics';
-import { createRain } from './rain';
-import { mulberry32 } from './rng';
+import type { b2Body, b2World } from '@box2d/core';
+import type { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
+import type { PropsHost } from './types';
+
+// #19 的机关：js/core/props.ts 合并进来以后，删掉这个空实现，换成 import { createProps } from './props'
+function createProps(_world: b2World, _ps: b2ParticleSystem, _defs: unknown[], _ground: b2Body): PropsHost | null {
+  return null;
+}
 import { ENDLESS_STUCK_END } from './endless';
-import type { EffectKind, Level, PartSpec, Role, Session, SessionEvent, Setup } from './types';
+import type { EffectKind, Level, PartSpec, Rain, Role, Session, SessionEvent, Setup } from './types';
 
 export { LEVELS };
 export const ROLES: Role[] = ['rear', 'body', 'front'];
 export const ROLE_NAME: Record<Role, string> = { front: '前轮', rear: '后轮', body: '车身' };
 
 // level：关卡序号，或者一份关卡定义（无尽模式、每日挑战）
-// setup：开局的三个字 { front, rear, body }，不给就用关卡默认的；opt.seed：雨的随机种子
+// setup：开局的三个零件 { front, rear, body }，不给就用关卡默认的；opt.seed：雨的随机种子（不给就是固定的 1，模拟可重复）
 export function createSession(level: number | Level, setup?: Partial<Setup> | null, opt?: { seed?: number }): Session {
   opt = opt || {};
   const def = typeof level === 'object' ? level : LEVELS[level];
   const levelIndex = typeof level === 'object' ? -1 : level;
   const start = Object.assign({}, def.start, setup || {});
   const terrain = buildTerrain(def);
-  const phys = createPhysics(terrain, start);
-  const rain = createRain(terrain, phys, opt.seed != null ? mulberry32(opt.seed) : Math.random);
+  const phys = createPhysics(terrain, start, { seed: opt.seed });
+  // 关卡机关：地面、粒子系统、池子都建好以后再建（机关要往下找地面、读水位）
+  phys.attachProps(createProps(phys.world, phys.ps, def.props || [], phys.ground));
+  // 雨的旧接口：接到的雨 = 车里的水粒子数（画面有粒子水时不画雨丝，drops、splashes 一直是空的）
+  const rain: Rain = { caught: () => phys.car.drops, drops: [], splashes: [], vx: 0 };
   const items0 = def.items || {};
 
   // 数据先放好，方法在下面一个个挂上去
@@ -46,6 +56,10 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
 
   const effect = () => phys.car.effect;
   s.effect = effect;
+  // 车重读数（HUD）：{ kg 整车含水, water 水的千克, cap 车身凹槽装满的千克数, drops 车里的水粒子数 }
+  s.weight = () => phys.weight();
+  // 画面用的粒子水：{ pos, count, radius, vel }（world-view 每帧取一次）
+  s.fluid = () => phys.fluid();
   s.busy = () => !!(phys.car.effect || s.swap);
   // 车上带技能的部位
   s.skillRoles = () => ROLES.filter(r => skillOf(s.parts[r]));
@@ -115,6 +129,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     if (s.swap && s.swap.applied && s.realTime - s.swap.applied.at > C.SWAP_CORRECT) s.endSwap();
     const gdt = s.swap ? dt * C.SWAP_SLOWMO : dt;
     acc += gdt;
+    phys.setView(view || null);
     while (acc >= C.PHYSICS_DT) {
       acc -= C.PHYSICS_DT;
       s.time += C.PHYSICS_DT;
@@ -132,7 +147,6 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
         s.events.push({ type: 'pickup', item: p.item });
       }
     }
-    rain.update(gdt, view || { x0: x - 8, x1: x + 10, top: terrain.groundY(x) + 10 });
     if (x >= terrain.finishX) finish(true);
     else if (s.time >= def.timeLimit) finish(false);
     else if (def.endless && phys.car.stuckTime > ENDLESS_STUCK_END) finish(false);
@@ -148,7 +162,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
       if (s.time <= def.targetTime) stars++;
       if (rainCaught >= def.targetRain) stars++;
     }
-    s.result = { win, time: s.time, rain: rainCaught, stars, changes: s.changes, kinds: s.used.size, itemsUsed: s.itemsUsed,
+    s.result = { win, time: s.time, rain: rainCaught, mass: phys.weight().kg, stars, changes: s.changes, kinds: s.used.size, itemsUsed: s.itemsUsed,
       distance: Math.max(0, Math.floor(phys.x())), endless: !!def.endless };
     s.events.push({ type: win ? 'win' : 'lose' });
   }

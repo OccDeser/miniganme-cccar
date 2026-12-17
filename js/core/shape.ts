@@ -254,6 +254,50 @@ export function buildShape(ch: string, role: ShapeRole): Shape | null {
 
 
 // ---------------------------------------------------------------- 共用：线段 → 物理形状
+
+// 笔画盖住的面积（并集）和密封气舱的面积：在细网格（INK_CELL）上数离某一段不到半宽 th 的格子（每段只查它外接框里的格子，
+// 已经盖住的跳过），再从网格四边往里泛洪，外面的水够不到的空格就是气舱。质量、浮沉预估都用这两个数
+export function inkAndAir(segs: Seg[], th: number): { ink: number; air: number } {
+  if (!segs.length) return { ink: 0, air: 0 };
+  const h = C.INK_CELL;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of segs) { x0 = Math.min(x0, s[0], s[2]); x1 = Math.max(x1, s[0], s[2]); y0 = Math.min(y0, s[1], s[3]); y1 = Math.max(y1, s[1], s[3]); }
+  x0 -= th + h; y0 -= th + h;
+  const nx = Math.ceil((x1 + th + h - x0) / h), ny = Math.ceil((y1 + th + h - y0) / h);
+  const on = new Uint8Array(nx * ny), t2 = th * th;
+  let n = 0;
+  for (const s of segs) {
+    const sx = s[0], sy = s[1], dx = s[2] - sx, dy = s[3] - sy, l = dx * dx + dy * dy || 1e-12;
+    const i0 = Math.max(0, Math.floor((Math.min(sx, s[2]) - th - x0) / h)), i1 = Math.min(nx - 1, Math.ceil((Math.max(sx, s[2]) + th - x0) / h));
+    const j0 = Math.max(0, Math.floor((Math.min(sy, s[3]) - th - y0) / h)), j1 = Math.min(ny - 1, Math.ceil((Math.max(sy, s[3]) + th - y0) / h));
+    for (let j = j0; j <= j1; j++) {
+      const y = y0 + (j + 0.5) * h - sy;
+      for (let i = i0, k = j * nx + i0; i <= i1; i++, k++) {
+        if (on[k]) continue;
+        const x = x0 + (i + 0.5) * h - sx;
+        let t = (x * dx + y * dy) / l;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = x - t * dx, ey = y - t * dy;
+        if (ex * ex + ey * ey < t2) { on[k] = 1; n++; }
+      }
+    }
+  }
+  // 泛洪：on 里 2 = 外面的水够得到
+  const stack = new Int32Array(nx * ny);
+  let sp = 0, out = 0;
+  const seed = (k: number) => { if (!on[k]) { on[k] = 2; stack[sp++] = k; } };
+  for (let i = 0; i < nx; i++) { seed(i); seed((ny - 1) * nx + i); }
+  for (let j = 0; j < ny; j++) { seed(j * nx); seed(j * nx + nx - 1); }
+  while (sp) {
+    const k = stack[--sp], j = (k / nx) | 0, i = k - j * nx;
+    out++;
+    if (i > 0) seed(k - 1);
+    if (i < nx - 1) seed(k + 1);
+    if (j > 0) seed(k - nx);
+    if (j < ny - 1) seed(k + nx);
+  }
+  return { ink: n * h * h, air: (nx * ny - n - out) * h * h };
+}
 // segs 局部坐标（米，y 向上），th 半宽。extra：char、strokes、axleY（车身轮轴高度，null = 车身底边）、points、closed
 interface FinishExtra { char?: string; id?: string; strokes: Pt[][]; points?: Pt[]; closed?: boolean; axleY: number | null }
 function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): Shape {
@@ -282,18 +326,14 @@ function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): S
   cellsK.forEach((k, i) => { if (k === 3) cavity.push(i); });
   cavity.sort((a, b) => cellsY[a] - cellsY[b]);
 
-  // 墨的面积：每段 长 × 笔画宽，每条折线两头各补半个圆头（相连的短段不重复算接头）；质量 = 面积 × 墨的面密度。
-  // 重心按笔画长度均匀分布
-  let len = 0, mx = 0, my = 0, ends = 0;
+  // 墨的面积 = 笔画盖住的面积（离某一段不到半宽的地方，重叠的只算一次：往返的辐条、交叉的笔画不重复算）；
+  // 质量 = 面积 × 墨的面密度。重心按笔画长度均匀分布
+  let len = 0, mx = 0, my = 0;
   for (let i = 0; i < segs.length; i++) {
     const g = segs[i], l = Math.hypot(g[2] - g[0], g[3] - g[1]);
     len += l; mx += l * (g[0] + g[2]) / 2; my += l * (g[1] + g[3]) / 2;
-    const p = segs[i - 1];
-    if (!p || Math.abs(p[2] - g[0]) > 1e-9 || Math.abs(p[3] - g[1]) > 1e-9) ends++;
   }
-  const area = len * th * 2 + ends * Math.PI * th * th;
-  let air = 0;
-  for (let i = 0; i < cellsK.length; i++) if (cellsK[i] === 2) air++;
+  const fine = inkAndAir(segs, th), area = fine.ink;
   const shape: Shape = Object.assign({
     char: null as string | null, role, th, strokes: [] as Pt[][], segs,
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
@@ -310,7 +350,7 @@ function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): S
     centroid: { x: mx / (len || 1), y: my / (len || 1) },
   }, extra, {
     axleY: extra.axleY == null ? (wheel ? 0 : by0 + th - C.BODY_LIFT) : extra.axleY,   // 字形车身：轮轴在车身底边（往下 BODY_LIFT）
-    airArea: air * cs * cs,                   // 密封气舱的面积
+    airArea: fine.air,                        // 密封气舱的面积（细网格算的，比 cells 里的封闭格准）
   });
   return shape;
 }

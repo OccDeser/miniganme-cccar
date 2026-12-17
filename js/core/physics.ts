@@ -1,169 +1,258 @@
-// 物理世界：地面、车（车身 + 前后轮）、换部位、水（浮力、阻力、划水）、防翻车、道具效果（球、技能）
-// （#18 会换成别的物理引擎，力的部分类型先从简）
-import { Box, Chain, Circle, RevoluteJoint, Vec2, World } from 'planck';
-import type { Body, Contact, ContactImpulse } from 'planck';
+// 物理世界（@box2d/core + @box2d/particles，Box2D 2.4 和 LiquidFun 的 TypeScript 移植）。
+// 原则：所有的力都由引擎算。这里只建刚体、夹具、关节、粒子，设马达的转速和扭矩，不施加任何力、不改速度、不改质量。
+//   地面   关卡折线做成链形（Box2D 2.4 的链是单面的：法线在走向的右侧，所以从右往左绕，法线朝上）
+//   零件   一笔画（或字、预设）的每一段是一个细长的矩形夹具，两头各伸出半宽，接头处互相盖住、不漏水；
+//          夹具密度 = 零件的墨量质量 / 夹具总面积，所以整个零件的质量正好等于墨量（往返、重叠的笔画不重复算）。
+//          闭合的笔画里面是空的，水进不去，靠排开的水浮起来
+//   车     车身 + 两个轮子，轮子用 WheelJoint：马达 + 弹簧悬挂。没有扶正力；四脚朝天太久就把车重新摆正放回路上
+//   水     粒子（fluid.ts）：水池、雨、车里接到的水
+//   道具   球 = 一圈细刚体组成的空心球；装置 = 弹簧腿（棱柱关节）、气囊（多一个封闭形状）、配重块（高密度夹具）、
+//          加力（马达）、变大（轮子夹具放大重建）、喷射（往压力舱里注水，水从舱口冲出去，车被反冲往前）
+// 给机关（#19）用：world、ps（粒子系统）、ground（地面刚体），afterStep 里可以挂每步的回调。
+import '@box2d/particles/dist/particles/src';   // 给 b2World 加上粒子系统（要在建世界之前载入）
+import { b2BodyType, b2EdgeShape, b2LinearStiffness, b2PolygonShape, b2PrismaticJointDef, b2Vec2, b2WheelJointDef, b2World } from '@box2d/core';
+import type { b2Body, b2Fixture, b2PrismaticJoint, b2WheelJoint, XY } from '@box2d/core';
 import C = require('./config');
+import { BodyView } from './body-view';
+import { barShape, createFluid, particleArea, particleMass } from './fluid';
+import type { Holder } from './fluid';
+import { mulberry32 } from './rng';
 import { SKILLS } from './skills';
 import { partShape } from './shape';
-import * as water from './water';
-import type { Car, EffectKind, Part, PartSpec, Role, Setup, Shape, ShapeRole, SkillKind, Terrain } from './types';
+import type { PropsHost, Car, EffectKind, Part, PartSpec, Role, Seg, Setup, Shape, ShapeRole, SkillKind, Terrain, View } from './types';
 
-const V = (x: number, y: number) => new Vec2(x, y);
-// 记下压在泥上的是哪个轮子（pre-solve 记，post-solve 用）
-type MudContact = Contact & { mudWheel?: Part | null };
+const G = 10;
+const CAR_GROUP = -1;                       // 车上的零件（含装置）互不碰撞
 const GROW_STEPS = [0.35, 0.5, 0.65, 0.8, 1];
 
-function wrapAngle(a: number) { return Math.atan2(Math.sin(a), Math.cos(a)); }
-const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createPhysics(terrain: Terrain, start: Setup) {
-  const world = new World({ gravity: V(0, -10) });
-  const ground = world.createBody();
-  ground.createFixture(new Chain(terrain.points.map(p => V(p[0], p[1])), false), { friction: C.GROUND_FRICTION });
+// ---------------------------------------------------------------- 零件的夹具
+
+/** 一个矩形夹具：半长 hx、半宽 hy、中心 (cx, cy)、角度 a（局部坐标，米） */
+export interface StrokeBox { hx: number; hy: number; cx: number; cy: number; a: number }
+
+// 去掉被别的段整个盖住的共线段（往返的辐条原路返回的那一段）：夹具少一半，质量本来就按墨量算，不受影响
+export function dedupe(segs: Seg[], th: number): Seg[] {
+  const out: Seg[] = [];
+  for (const s of segs) {
+    const dx = s[2] - s[0], dy = s[3] - s[1], L = Math.hypot(dx, dy);
+    if (L < 1e-4) continue;
+    const covered = out.some(t => {
+      const ex = t[2] - t[0], ey = t[3] - t[1], M = Math.hypot(ex, ey);
+      if (Math.abs(dx * ey - dy * ex) / (L * M) > 0.05) return false;               // 不平行
+      const off = (p: number, q: number) => Math.abs((p - t[0]) * ey - (q - t[1]) * ex) / M;
+      if (off(s[0], s[1]) > th * 0.3 || off(s[2], s[3]) > th * 0.3) return false;   // 不在一条线上
+      const u = (p: number, q: number) => ((p - t[0]) * ex + (q - t[1]) * ey) / M;
+      const u0 = u(s[0], s[1]), u1 = u(s[2], s[3]);
+      return Math.min(u0, u1) > -th * 0.5 && Math.max(u0, u1) < M + th * 0.5;
+    });
+    if (!covered) out.push(s);
+  }
+  return out;
+}
+
+// 形状 → 矩形夹具（按比例 s 缩放）。每段两头各伸出半宽：任何角度的接头都被两段盖住，接缝里没有粒子钻得过去的缝。
+// 夹具比画出来的笔画薄（半宽 STROKE_PHYS_TH）：粒子离刚体表面总隔着差不多一个粒子半径，笔画要是按画的那么厚，
+// 在水里就等于又胖了一圈，实心的笔画也排开一大片水、沉不下去（见 docs/physics.md）
+export function strokeBoxes(sh: Shape, s: number): StrokeBox[] {
+  const th = Math.min(sh.th, C.STROKE_PHYS_TH) * s;
+  return dedupe(sh.segs, sh.th).map(g => {
+    const len = Math.hypot(g[2] - g[0], g[3] - g[1]) * s;
+    return { hx: len / 2 + th, hy: th, cx: (g[0] + g[2]) / 2 * s, cy: (g[1] + g[3]) / 2 * s, a: Math.atan2(g[3] - g[1], g[2] - g[0]) };
+  });
+}
+
+// 一条折线（局部坐标）→ 矩形夹具，半宽 th，闭合就首尾相连。球壳、装置（气囊、喷射舱）用
+function polyBoxes(pts: XY[], th: number, closed: boolean): StrokeBox[] {
+  const out: StrokeBox[] = [], n = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], len = Math.hypot(b.x - a.x, b.y - a.y);
+    out.push({ hx: len / 2 + th, hy: th, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, a: Math.atan2(b.y - a.y, b.x - a.x) });
+  }
+  return out;
+}
+
+// 把一组矩形装到刚体上，总质量 mass（密度 = mass / 总面积）。group：碰撞组（车上的零件是 CAR_GROUP，互不碰撞）
+function addBoxes(b: b2Body, boxes: StrokeBox[], mass: number, friction: number, group: number): b2Fixture[] {
+  const area = boxes.reduce((t, x) => t + 4 * x.hx * x.hy, 0) || 1;
+  return boxes.map(x => b.CreateFixture({
+    shape: new b2PolygonShape().SetAsBox(x.hx, x.hy, { x: x.cx, y: x.cy }, x.a),
+    density: mass / area, friction, filter: { groupIndex: group },
+  }));
+}
+
+// 车身最低点（夹具包围盒）
+function lowestY(b: b2Body) {
+  let y = Infinity;
+  for (let f = b.GetFixtureList(); f; f = f.GetNext()) y = Math.min(y, f.GetAABB(0).lowerBound.y);
+  return y;
+}
+
+// ---------------------------------------------------------------- 世界
+
+export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: number }) {
+  const world = b2World.Create({ x: 0, y: -G });
+  const rand = mulberry32(opt && opt.seed != null ? opt.seed : 1);
+
+  // 地面：一段段单面边（从右往左走，法线朝上，带前后的“幽灵点”，跟链形一样不卡缝）。挨得太近的点合并。
+  // 不用一整条链形：粒子系统查询刚体时，每碰到链的一个子边都会把整条链的所有子边再扫一遍（边数的平方），
+  // 关卡几百个点时一步要几十毫秒；拆成独立的边就是线性的
+  const ground = world.CreateBody();
+  {
+    const pts: b2Vec2[] = [];
+    for (const p of terrain.points) {
+      const q = pts[pts.length - 1];
+      if (!q || Math.hypot(p[0] - q.x, p[1] - q.y) > 0.02) pts.push(new b2Vec2(p[0], p[1]));
+    }
+    pts.reverse();
+    const n = pts.length, before = new b2Vec2(pts[0].x + 1, pts[0].y), after = new b2Vec2(pts[n - 1].x - 1, pts[n - 1].y);
+    for (let i = 0; i + 1 < n; i++) {
+      const shape = new b2EdgeShape().SetOneSided(i > 0 ? pts[i - 1] : before, pts[i], pts[i + 1], i + 2 < n ? pts[i + 2] : after);
+      ground.CreateFixture({ shape, friction: C.GROUND_FRICTION });
+    }
+  }
+
+  // 水池格栅：一根根短横条，也是地面的夹具
+  for (const pool of terrain.pools) for (const bar of pool.grate) ground.CreateFixture({ shape: barShape(bar), friction: C.GROUND_FRICTION });
+
+  const fluid = createFluid(world, terrain, rand);
+  const stepConf = { velocityIterations: 8, positionIterations: 3, particleIterations: fluid.iterations };
+  let view: View | null = null;
+  const afterStep: ((dt: number) => void)[] = [];
 
   const unset = null as unknown as Part;   // 下面“初始造车”马上装上
   const car: Car = {
-    body: unset, front: unset, rear: unset,   // 每个部位：{ role, shape, body, scale, grow, mul, mulTarget, joint }
-    water: 0,           // 车身凹槽里的水（面积），只读；水的状态在 hold 里
-    hold: water.createHold(),
-    spilled: 0,         // 本帧洒出的水，给画面做效果
-    spillAt: null,      // 最近一次从哪儿洒的 { x, y }
-    flipTime: 0,
-    resets: 0,
+    body: unset, front: unset, rear: unset,
+    water: 0,           // 车身凹槽里的水（面积），只是读数
+    drops: 0,           // 车身凹槽里的粒子数
+    spilled: 0, spillAt: null,   // 旧的洒水效果接口：洒出来的水现在就是粒子，这两个一直是 0 / null
+    flipTime: 0, resets: 0,
     lastProgressX: 0, stuckTime: 0,
-    effect: null,       // 正在生效的道具：{ kind: 'ball' 或技能名, t: 剩余秒数, total }
+    effect: null,       // 正在生效的道具：{ kind: 'ball' 或装置名, t: 剩余秒数, total }
     ball: null,         // { body, R }
-    ghost: false,       // 在球里：车不和任何东西碰撞
-    submerged: 0,       // 本帧泡在水里的格子数
+    ghost: false,       // 在球里（车是干的，不算入水）
+    submerged: 0,       // 车身泡在活着的池子里：1，不然 0（只是读数）
   };
   const parts = () => [car.body, car.front, car.rear];
-  // 整车质量（不含槽里的水）
-  const carMass = () => car.body.shape.mass + car.front.shape.mass + car.rear.shape.mass;
-  const wheelReach = () => Math.max(car.front.shape.reach * car.front.mul, car.rear.shape.reach * car.rear.mul);
-  const isWheelBody = (b: Body) => (car.front && b === car.front.body) || (car.rear && b === car.rear.body);
-  const effectIs = (k: EffectKind) => car.effect && car.effect.kind === k;
+  const holder = (): Holder => ({ body: car.body.b, shape: car.body.shape, scale: car.body.scale });
+  const wheelReach = () => Math.max(car.front.shape.reach * car.front.scale, car.rear.shape.reach * car.rear.scale);
 
-  // 平坦的池底是烂泥：沉到底的车轮打滑（岸坡不算）。稳重技能让轮子抓地更牢
-  world.on('pre-solve', (contact: MudContact) => {
-    const m = contact.getWorldManifold(null);
-    if (!m || !m.points.length) return;
-    const p = m.points[0], pool = terrain.poolAt(p.x);
-    const mud = pool && p.y < pool.bottom + 0.15;
-    const steady = effectIs('steady') && (isWheelBody(contact.getFixtureA().getBody()) || isWheelBody(contact.getFixtureB().getBody()));
-    // 记下这是哪个轮子压在泥上，post-solve 里累计压力
-    contact.mudWheel = null;
-    if (mud) for (const w of [car.front, car.rear]) if (contact.getFixtureA().getBody() === w.body || contact.getFixtureB().getBody() === w.body) contact.mudWheel = w;
-    if (mud) contact.setFriction(steady ? C.MUD_FRICTION * 2 : C.MUD_FRICTION);
-    else if (steady) contact.setFriction(C.STEADY_FRICTION);
-  });
+  // 装置额外建的东西（结束时删掉）
+  interface Gadget { foot?: b2Body; leg?: b2PrismaticJoint; fixtures?: b2Fixture[]; jet?: { x0: number; x1: number; y0: number; y1: number }; jetAcc: number }
+  let gadget: Gadget | null = null;
+  const isGadget = (f: b2Fixture) => !!gadget && !!gadget.fixtures && gadget.fixtures.indexOf(f) >= 0;
 
-  world.on('post-solve', (contact: MudContact, impulse: ContactImpulse) => {
-    const w = contact.mudWheel;
-    if (!w) return;
-    const ns = impulse.normalImpulses;
-    for (let i = 0; i < ns.length; i++) w.mudJ = (w.mudJ || 0) + ns[i];
-  });
+  // 整车质量（引擎里的质量：零件 + 装置），不含水
+  const carMass = () => {
+    let m = 0;
+    for (const p of parts()) m += p.b.GetMass();
+    if (gadget && gadget.foot) m += gadget.foot.GetMass();
+    return m;
+  };
 
-  function clearFixtures(b: Body) {
-    for (let f = b.getFixtureList(); f;) { const n = f.getNext(); b.destroyFixture(f); f = n; }
-  }
-
-  // 按缩放比例 s 给刚体装上碰撞体。质量 = 零件的墨量 × 墨的密度（缩放时不变）
+  // 按比例 s 重新装零件的夹具（质量 = 墨量，不随比例变）。车身上的装置夹具不动
   function fitFixtures(part: Part, s: number) {
-    const b = part.body, sh = part.shape, th = sh.th * s;
-    const boxes = sh.segs.map(g => {
-      const len = Math.hypot(g[2] - g[0], g[3] - g[1]) * s;
-      return { hx: len / 2 + th * 0.9, cx: (g[0] + g[2]) / 2 * s, cy: (g[1] + g[3]) / 2 * s, a: Math.atan2(g[3] - g[1], g[2] - g[0]) };
-    });
-    const area = boxes.reduce((t, x) => t + x.hx * 2 * th * 2, 0) || 1;
-    const mass = sh.mass;
-    clearFixtures(b);
-    for (const x of boxes) {
-      b.createFixture(new Box(x.hx, th, V(x.cx, x.cy), x.a), {
-        density: mass / area,
-        friction: part.role === 'body' ? C.BODY_FRICTION : C.WHEEL_FRICTION,
-        filterGroupIndex: -1,              // 车上的部件互不碰撞
-        filterMaskBits: car.ghost ? 0 : 0xffff,
-      });
-    }
+    const b = part.b;
+    for (let f = b.GetFixtureList(); f;) { const n = f.GetNext(); if (!isGadget(f)) b.DestroyFixture(f); f = n; }
+    addBoxes(b, strokeBoxes(part.shape, s), part.shape.mass, part.role === 'body' ? C.BODY_FRICTION : C.WHEEL_FRICTION, CAR_GROUP);
     part.scale = s;
   }
 
-  function setGhost(on: boolean) {
-    car.ghost = on;
-    for (const p of parts()) {
-      for (let f = p.body.getFixtureList(); f; f = f.getNext()) f.setFilterData({ groupIndex: -1, categoryBits: 1, maskBits: on ? 0 : 0xffff });
+  function newPart(role: ShapeRole, shape: Shape, pos: XY, angle: number, vel?: XY, angVel?: number, grow?: boolean): Part {
+    // 新刚体带着它替换掉的那个零件的速度（动量守恒），不是加力
+    const b = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: pos, angle, linearVelocity: vel || { x: 0, y: 0 }, angularVelocity: angVel || 0 });
+    const part: Part = { role, shape, b, body: new BodyView(b), scale: 1, grow: grow ? 0 : 1, mul: 1, mulTarget: 1, joint: null };
+    fitFixtures(part, grow ? GROW_STEPS[0] : 1);
+    return part;
+  }
+
+  // 轮子装到车身上：WheelJoint。车身上的锚点是轴的位置，轮子上的锚点是轮心；沿车身的“上”方向滑（弹簧悬挂），马达带轮子转
+  let motorMul = { speed: 1, torque: 1 };
+  function makeJoint(w: Part, sign: number) {
+    const jd = new b2WheelJointDef();
+    jd.bodyA = car.body.b; jd.bodyB = w.b;
+    jd.localAnchorA.Set(sign * C.AXLE_X, car.body.shape.axleY * car.body.scale);
+    jd.localAnchorB.Set(0, 0);
+    jd.localAxisA.Set(0, 1);
+    jd.enableMotor = true;
+    jd.motorSpeed = -C.MOTOR_SPEED * motorMul.speed;
+    jd.maxMotorTorque = C.MOTOR_TORQUE * motorMul.torque;
+    b2LinearStiffness(jd, C.SUSP_FREQ, C.SUSP_DAMP, jd.bodyA, jd.bodyB);
+    jd.enableLimit = true; jd.lowerTranslation = C.SUSP_LOWER; jd.upperTranslation = C.SUSP_UPPER;
+    w.joint = world.CreateJoint(jd) as b2WheelJoint;
+  }
+
+  // 轮子压在车以外的刚体（地面、机关、球壳）上的力（牛）：上一步各接触点法向冲量之和 / dt
+  function wheelLoad(b: b2Body, dt: number) {
+    let imp = 0;
+    for (let e = b.GetContactList(); e; e = e.next) {
+      if (!e.contact.IsTouching()) continue;
+      const o = e.other;
+      if (o === car.body.b || o === car.front.b || o === car.rear.b || (o.GetUserData() as { car?: boolean }).car) continue;
+      const m = e.contact.GetManifold();
+      for (let k = 0; k < m.pointCount; k++) imp += m.points[k].normalImpulse;
     }
+    return imp / dt;
   }
-
-  function axleLocal(bodyShape: Shape, sign: number) {
-    return V(sign * C.AXLE_X, bodyShape.axleY);
-  }
-
-  function makeJoint(wheelPart: Part, sign: number) {
-    const anchor = car.body.body.getWorldPoint(axleLocal(car.body.shape, sign));
-    wheelPart.body.setPosition(anchor);
-    wheelPart.joint = world.createJoint(new RevoluteJoint({
-      enableMotor: true, motorSpeed: -C.MOTOR_SPEED, maxMotorTorque: C.MOTOR_TORQUE,
-    }, car.body.body, wheelPart.body, anchor));
+  // 马达扭矩上限 = 抓地：MOTOR_GRIP × 轮子压在地上的力 × 轮子半径（就是摩擦能传的最大扭矩），夹在 MOTOR_TORQUE_FREE 和 MOTOR_TORQUE 之间
+  function torqueLimit(w: Part, dt: number) {
+    const t = C.MOTOR_GRIP * wheelLoad(w.b, dt) * w.shape.reach * w.scale;
+    return Math.max(C.MOTOR_TORQUE_FREE, Math.min(C.MOTOR_TORQUE, t));
   }
 
   function setMotors(speedMul: number, torqueMul: number) {
+    motorMul = { speed: speedMul, torque: torqueMul };
     for (const w of [car.front, car.rear]) {
       if (!w.joint) continue;
-      w.joint.setMotorSpeed(-C.MOTOR_SPEED * speedMul);
-      w.joint.setMaxMotorTorque(C.MOTOR_TORQUE * torqueMul);
+      w.joint.SetMotorSpeed(-C.MOTOR_SPEED * speedMul);
+      w.joint.SetMaxMotorTorque(C.MOTOR_TORQUE * torqueMul);
     }
   }
 
-  function newPart(role: ShapeRole, shape: Shape, pos: Vec2, angle: number, vel?: Vec2, angVel?: number, grow?: boolean): Part {
-    const body = world.createDynamicBody({ position: pos, angle, angularDamping: role === 'body' ? 0.3 : 0.05 });
-    body.setLinearVelocity(vel || V(0, 0));
-    body.setAngularVelocity(angVel || 0);
-    const part: Part = { role, shape, body, scale: 1, grow: grow ? 0 : 1, mul: 1, mulTarget: 1, joint: null };
-    fitFixtures(part, grow ? GROW_STEPS[0] : 1);
-    return part;
+  // 整辆车端正地摆在 x 处（轮轴高度 wheelY），静止；旧的刚体删掉重建
+  function buildCar(bs: Shape, fs: Shape, rs: Shape, x: number, wheelY: number) {
+    for (const p of [car.body, car.front, car.rear]) if (p) world.DestroyBody(p.b);
+    car.body = newPart('body', bs, { x, y: wheelY - bs.axleY }, 0);
+    car.front = newPart('wheel', fs, { x: x + C.AXLE_X, y: wheelY }, 0);
+    car.rear = newPart('wheel', rs, { x: x - C.AXLE_X, y: wheelY }, 0);
+    makeJoint(car.front, 1);
+    makeJoint(car.rear, -1);
+    for (const p of parts()) fluid.clearInBody(p.b);
+    fluid.clearInside(holder());
   }
 
   // 初始造车
   {
     const bs = partShape(start.body, 'body')!, fs = partShape(start.front, 'wheel')!, rs = partShape(start.rear, 'wheel')!;
-    const x = 3, wy = terrain.groundY(x) + Math.max(fs.reach, rs.reach) + 0.15;
-    const axleY = bs.axleY;
-    car.body = newPart('body', bs, V(x, wy - axleY), 0);
-    car.front = newPart('wheel', fs, V(x + C.AXLE_X, wy), 0);
-    car.rear = newPart('wheel', rs, V(x - C.AXLE_X, wy), 0);
-    makeJoint(car.front, 1);
-    makeJoint(car.rear, -1);
+    const x = 3;
+    buildCar(bs, fs, rs, x, terrain.groundY(x) + Math.max(fs.reach, rs.reach) + 0.15);
   }
 
   function setWheel(role: 'front' | 'rear', shape: Shape) {
-    const old = car[role], b = old.body;
-    const pos = b.getPosition().clone(), ang = b.getAngle(), vel = b.getLinearVelocity().clone(), av = b.getAngularVelocity();
-    world.destroyBody(b);
+    const old = car[role], b = old.b;
+    const pos = b.GetPosition().Clone(), ang = b.GetAngle(), vel = b.GetLinearVelocity().Clone(), av = b.GetAngularVelocity();
+    world.DestroyBody(b);
     car[role] = newPart('wheel', shape, pos, ang, vel, av, true);
     makeJoint(car[role], role === 'front' ? 1 : -1);
   }
 
   function setBody(shape: Shape) {
-    const fb = car.front.body, rb = car.rear.body, ob = car.body.body;
-    const wf = fb.getPosition(), wr = rb.getPosition();
+    const fb = car.front.b, rb = car.rear.b, ob = car.body.b;
+    const wf = fb.GetPosition(), wr = rb.GetPosition();
     const ang = Math.atan2(wf.y - wr.y, wf.x - wr.x);
-    const axleY = shape.axleY;
-    const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2;
-    const pos = V(mx + Math.sin(ang) * axleY, my - Math.cos(ang) * axleY);
-    const vel = ob.getLinearVelocity().clone(), av = ob.getAngularVelocity();
-    if (car.water > 0) { car.spilled += car.water; car.spillAt = ob.getPosition().clone(); }
-    car.water = 0;
-    water.resetHold(car.hold);
-    world.destroyBody(ob);
+    const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2, axleY = shape.axleY;
+    const pos = { x: mx + Math.sin(ang) * axleY, y: my - Math.cos(ang) * axleY };
+    const vel = ob.GetLinearVelocity().Clone(), av = ob.GetAngularVelocity();
+    world.DestroyBody(ob);   // 关节跟着一起删
     car.body = newPart('body', shape, pos, ang, vel, av, true);
     car.front.joint = null; car.rear.joint = null;
     makeJoint(car.front, 1);
     makeJoint(car.rear, -1);
+    fluid.clearInside(holder());
   }
 
-  // 换部位：role 为 front / rear / body，spec 是字或一笔画 { pts }。道具生效时不能换
+  // 换部位：role 为 front / rear / body，spec 是字、预设名或一笔画 { pts }。道具生效时不能换
   function setPart(role: Role, spec: PartSpec): boolean {
     if (car.effect) return false;
     const shape = partShape(spec, role === 'body' ? 'body' : 'wheel');
@@ -172,130 +261,134 @@ export function createPhysics(terrain: Terrain, start: Setup) {
     return true;
   }
 
-  // 把整辆车摆成端正的姿态：wheelY 为轮轴高度
-  function placeCar(x: number, wheelY: number, vel?: Vec2) {
-    const bs = car.body.shape, axleY = bs.axleY;
-    const list: [Part, Vec2][] = [[car.body, V(x, wheelY - axleY)], [car.front, V(x + C.AXLE_X, wheelY)], [car.rear, V(x - C.AXLE_X, wheelY)]];
-    for (const [p, pos] of list) {
-      p.body.setTransform(pos, 0);
-      p.body.setLinearVelocity(vel || V(0, 0));
-      p.body.setAngularVelocity(0);
-    }
+  // 把整辆车挪到 (x, 轮轴高度 wheelY) 并摆正：只改位置和角度（套球的时候用），速度不动
+  function placeCar(x: number, wheelY: number) {
+    const axleY = car.body.shape.axleY * car.body.scale;
+    car.body.b.SetTransformXY(x, wheelY - axleY, 0);
+    car.front.b.SetTransformXY(x + C.AXLE_X, wheelY, car.front.b.GetAngle());
+    car.rear.b.SetTransformXY(x - C.AXLE_X, wheelY, car.rear.b.GetAngle());
   }
 
-  // 四脚朝天时扶正：车放回当前位置上方
+  // 四脚朝天太久：把车重建在当前位置上方（新刚体，静止）。车里的水留在原地
   function resetCar() {
-    const x = car.body.body.getPosition().x;
+    const x = car.body.b.GetPosition().x;
     let gy = -1e9;
-    for (let dx = -2; dx <= 2; dx += 0.25) gy = Math.max(gy, terrain.groundY(x + dx));
-    placeCar(x, gy + wheelReach() + 0.4);
+    for (let dx = -2.5; dx <= 2.5; dx += 0.25) gy = Math.max(gy, terrain.groundY(x + dx));
+    if (car.effect) endEffect();
+    buildCar(car.body.shape, car.front.shape, car.rear.shape, x, gy + Math.max(car.front.shape.reach, car.rear.shape.reach) + 0.4);
     car.flipTime = 0;
     car.resets++;
   }
 
-  // ---- 道具：球 ----
+  // ---------------------------------------------------------------- 道具：球
+  // 一圈细矩形组成的空心球（一个刚体），带着车的速度；车被挪进球的底部，轮子压在内壁上，靠摩擦带着球滚
   function startBall() {
-    const R = C.BALL_RADIUS;
-    const wf = car.front.body.getPosition(), wr = car.rear.body.getPosition();
+    const R = C.BALL_RADIUS, th = C.BALL_TH;
+    const wf = car.front.b.GetPosition(), wr = car.rear.b.GetPosition();
     const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2;
-    // 车轮落在球的内壁上，车身朝上
-    const wr0 = wheelReach();
-    const yw = -Math.sqrt(Math.max(0.1, (R - wr0 - 0.1) ** 2 - C.AXLE_X * C.AXLE_X));
-    // 球心：刚好压在地面上的最低位置；车在空中时就地套上
+    const rr = R - th - wheelReach() - 0.08;
+    const yw = -Math.sqrt(Math.max(0.1, rr * rr - C.AXLE_X * C.AXLE_X));   // 轮轴在球心下面多深
     let cy = -1e9;
     for (let dx = -R; dx <= R; dx += 0.1) cy = Math.max(cy, terrain.groundY(mx + dx) + Math.sqrt(Math.max(0, R * R - dx * dx)));
-    cy = Math.max(cy + 0.03, my - yw);
-    const vel = car.body.body.getLinearVelocity().clone();
-    setGhost(true);
-    placeCar(mx, cy + yw, vel);
-    const body = world.createDynamicBody({ position: V(mx, cy), angularDamping: 0.05 });
-    body.createFixture(new Circle(R), { density: C.BALL_MASS / (Math.PI * R * R), friction: C.BALL_FRICTION });
-    body.setLinearVelocity(vel);
-    world.createJoint(new RevoluteJoint({}, body, car.body.body, V(mx, cy)));
-    car.ball = { body, R };
+    cy = Math.max(cy + th + 0.04, my - yw);
+    const vel = car.body.b.GetLinearVelocity().Clone();
+    placeCar(mx, cy + yw);
+    const n = C.BALL_SEGS, pts: XY[] = [];
+    for (let i = 0; i < n; i++) pts.push({ x: R * Math.cos(i / n * 2 * Math.PI), y: R * Math.sin(i / n * 2 * Math.PI) });
+    const b = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: { x: mx, y: cy }, linearVelocity: vel });
+    addBoxes(b, polyBoxes(pts, th, true), C.BALL_MASS, C.BALL_FRICTION, 0);
+    fluid.clearCircle(mx, cy, R);
+    car.ball = { body: new BodyView(b), R };
+    car.ghost = true;
   }
 
   function stopBall() {
     if (!car.ball) return;
-    world.destroyBody(car.ball.body);   // 连同关节一起删掉
+    world.DestroyBody(car.ball.body.b);
     car.ball = null;
-    setGhost(false);
+    car.ghost = false;
   }
 
-  function ballStep() {
-    const b = car.ball!.body, R = car.ball!.R;
-    const w = b.getAngularVelocity(), target = -C.BALL_SPEED / R;
-    b.applyTorque(clamp((target - w) * 40, -C.BALL_TORQUE, C.BALL_TORQUE), true);
-    // 球是空心的，在水里浮得很高；转动像桨一样往前推
-    const c = b.getPosition(), pool = terrain.poolAt(c.x);
-    if (!pool) return;
-    const d = Math.min(pool.level - c.y, R);
-    if (d <= -R) return;
-    const A = R * R * Math.acos(-d / R) + d * Math.sqrt(Math.max(0, R * R - d * d));
-    const frac = A / (Math.PI * R * R), v = b.getLinearVelocity();
-    const M = carMass() + C.BALL_MASS;
-    const fy = C.BALL_BUOY * 10 * A - v.y * 6 * M * frac;
-    const fx = clamp((C.BALL_SPEED * 0.8 - v.x) * 8, -C.BALL_WATER_PUSH, C.BALL_WATER_PUSH) * Math.min(1, frac * 4);
-    b.applyForceToCenter(V(fx, fy), true);
+  // ---------------------------------------------------------------- 道具：装置（技能）
+
+  function gadgetFixtures(boxes: StrokeBox[], mass: number) {
+    return addBoxes(car.body.b, boxes, mass, C.BODY_FRICTION, CAR_GROUP);
   }
 
-  // ---- 道具：技能 ----
   function startSkill(kind: SkillKind) {
-    if (kind === 'fly') for (const p of parts()) p.body.setGravityScale(0);
-    else if (kind === 'dash') setMotors(C.DASH_MOTOR, C.DASH_MOTOR);
-    else if (kind === 'steady') setMotors(1, C.STEADY_MOTOR);
+    const sh = car.body.shape, s = car.body.scale, bb = sh.bbox, b = car.body.b;
+    gadget = { jetAcc: 0 };
+    if (kind === 'dash') setMotors(C.DASH_SPEED, C.DASH_TORQUE);   // 加力：马达更快、更有劲
     else if (kind === 'grow') {
-      // 轮子大了，扭矩跟着加大，贴地的推力才不变小
+      // 变大：轮子夹具逐步放大重建（step 里），扭矩跟着放大，贴地的推力才不变小
       car.front.mulTarget = C.GROW_MUL; car.rear.mulTarget = C.GROW_MUL;
-      setMotors(1, C.GROW_MUL * C.GROW_TORQUE);
+      setMotors(1, C.GROW_MUL);
     } else if (kind === 'jump') {
-      for (const p of parts()) {
-        const v = p.body.getLinearVelocity();
-        p.body.setLinearVelocity(V(v.x + C.JUMP_VX, Math.max(v.y, 0) + C.JUMP_VY));
+      // 弹簧腿：车身底部中间一块脚板，棱柱关节往下伸，马达把脚板压向地面，反作用力把车顶起来
+      const top = (bb.y0 + sh.th) * s - 0.08, lowest = sh.axleY * s - wheelReach();
+      const p = b.GetWorldPoint({ x: 0, y: top }, new b2Vec2());
+      const foot = world.CreateBody({ type: b2BodyType.b2_dynamicBody, position: p, angle: b.GetAngle(), linearVelocity: b.GetLinearVelocity(), userData: { car: true } });
+      foot.CreateFixture({ shape: new b2PolygonShape().SetAsBox(C.LEG_FOOT, 0.05), density: C.LEG_MASS / (C.LEG_FOOT * 0.2), friction: 1, filter: { groupIndex: CAR_GROUP } });
+      const jd = new b2PrismaticJointDef();
+      jd.bodyA = b; jd.bodyB = foot;
+      jd.localAnchorA.Set(0, top); jd.localAnchorB.Set(0, 0); jd.localAxisA.Set(0, -1);
+      jd.enableLimit = true; jd.lowerTranslation = 0; jd.upperTranslation = top - lowest + C.LEG_PUSH;
+      jd.enableMotor = true; jd.maxMotorForce = C.LEG_FORCE; jd.motorSpeed = C.LEG_SPEED;
+      gadget.foot = foot;
+      gadget.leg = world.CreateJoint(jd) as b2PrismaticJoint;
+    } else if (kind === 'float') {
+      // 气囊：车身顶上一个封闭的圆角形状（里面是空的，水进不去），泡进水里就把车往上托
+      const cx = (bb.x0 + bb.x1) / 2 * s, cy = bb.y1 * s + C.AIRBAG_H + 0.08, W = C.AIRBAG_W, H = C.AIRBAG_H, pts: XY[] = [];
+      for (let i = 0; i < 16; i++) {
+        const a = i / 16 * 2 * Math.PI, c = Math.cos(a), sn = Math.sin(a);
+        pts.push({ x: cx + W * Math.sign(c) * Math.pow(Math.abs(c), 0.6), y: cy + H * Math.sign(sn) * Math.pow(Math.abs(sn), 0.6) });   // 超椭圆：比椭圆方一点
       }
+      gadget.fixtures = gadgetFixtures(polyBoxes(pts, 0.05, true), C.AIRBAG_MASS);
+      const w = b.GetWorldPoint({ x: cx, y: cy }, new b2Vec2());
+      fluid.clearCircle(w.x, w.y, H);   // 气囊里面不能有水
+    } else if (kind === 'steady') {
+      // 配重块：车身底部一块高密度的夹具，重心变低，压得住
+      gadget.fixtures = gadgetFixtures([{ hx: 0.55, hy: 0.1, cx: 0, cy: sh.axleY * s + 0.12, a: 0 }], C.BALLAST_MASS);
+    } else if (kind === 'fly') {
+      // 喷射：车尾上方一个压力舱（三面墙，开口朝后）。每步往舱里注入和舱一起运动的粒子（注水本身不带动量），
+      // 粒子挤在一起压力变大，从开口冲出去，舱的前壁被压力推着往前（反冲）——推力是引擎的粒子压力算出来的
+      const x1 = bb.x0 * s - 0.06, x0 = x1 - C.JET_LEN, y0 = sh.axleY * s + 0.95, y1 = y0 + C.JET_H, t = 0.05;
+      const pts: XY[] = [{ x: x0, y: y1 + t }, { x: x1 + t, y: y1 + t }, { x: x1 + t, y: y0 - t }, { x: x0, y: y0 - t }];
+      gadget.fixtures = gadgetFixtures(polyBoxes(pts, t, false), 0.2);
+      gadget.jet = { x0: x1 - C.JET_LEN * 0.6, x1: x1 - 0.06, y0: y0 + 0.06, y1: y1 - 0.06 };
     }
   }
 
   function stopSkill(kind: SkillKind) {
-    if (kind === 'fly') for (const p of parts()) p.body.setGravityScale(1);
-    else if (kind === 'dash' || kind === 'steady') setMotors(1, 1);
+    if (kind === 'dash') setMotors(1, 1);
     else if (kind === 'grow') { car.front.mulTarget = 1; car.rear.mulTarget = 1; setMotors(1, 1); }
+    if (gadget) {
+      if (gadget.foot) world.DestroyBody(gadget.foot);
+      if (gadget.fixtures) for (const f of gadget.fixtures) if (f.GetBody() === car.body.b) car.body.b.DestroyFixture(f);
+      gadget = null;
+    }
   }
 
-  // 摆正车身：目标角度 0
-  function level(gain: number, damp: number) {
-    const b = car.body.body;
-    b.applyTorque(-wrapAngle(b.getAngle()) * gain - b.getAngularVelocity() * damp, true);
-  }
-
-  function skillStep(kind: EffectKind) {
-    const b = car.body.body, p = b.getPosition(), v = b.getLinearVelocity();
-    if (kind === 'fly') {
-      let gy = -1e9;
-      for (let dx = -1; dx <= 6; dx += 0.5) {
-        const pool = terrain.poolAt(p.x + dx);
-        gy = Math.max(gy, terrain.groundY(p.x + dx), pool ? pool.level : -1e9);
-      }
-      const fy = carMass() * clamp(6 * (gy + C.FLY_HEIGHT - p.y) - 4 * v.y, -25, 25);
-      const fx = carMass() * clamp(3 * (C.FLY_SPEED - v.x), -10, 10);
-      b.applyForceToCenter(V(fx, fy), true);
-      level(40, 8);
-    } else if (kind === 'dash') {
-      if (v.x < C.DASH_MAX) b.applyForceToCenter(V(carMass() * C.DASH_ACCEL, 0), true);
-    } else if (kind === 'steady') {
-      b.applyForceToCenter(V(0, -carMass() * 10 * C.STEADY_DOWN), true);
-      const a = wrapAngle(b.getAngle());
-      if (Math.abs(a) > 0.25) b.applyTorque(-(a - Math.sign(a) * 0.25) * C.TILT_ASSIST_GAIN * 2 - b.getAngularVelocity() * C.TILT_ASSIST_DAMP, true);
-    } else if (kind === 'float') {
-      if (car.submerged > 0) {
-        const push = carMass() * C.FLOAT_ACCEL * Math.max(0, 1 - v.x / C.FLOAT_SPEED);
-        b.applyForceToCenter(V(push, 0), true);
-        level(30, 6);
+  const jetDef = { flags: 0, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0 };
+  function skillStep(kind: SkillKind, dt: number) {
+    const e = car.effect!;
+    if (!gadget) return;
+    if (kind === 'jump' && gadget.leg && e.t < e.total * 0.45) gadget.leg.SetMotorSpeed(-C.LEG_SPEED * 0.5);   // 收腿
+    if (kind === 'fly' && gadget.jet) {
+      const j = gadget.jet, b = car.body.b, ps = fluid.ps;
+      gadget.jetAcc += C.JET_RATE * dt;
+      while (gadget.jetAcc >= 1) {
+        gadget.jetAcc -= 1;
+        if (ps.GetParticleCount() >= C.PARTICLE_CAP - 4) continue;
+        b.GetWorldPoint({ x: j.x0 + rand() * (j.x1 - j.x0), y: j.y0 + rand() * (j.y1 - j.y0) }, jetDef.position);
+        b.GetLinearVelocityFromWorldPoint(jetDef.position, jetDef.velocity);
+        jetDef.lifetime = C.JET_LIFE;
+        ps.CreateParticle(jetDef);
       }
     }
   }
 
-  // 开始一个道具效果。kind 为 'ball' 或技能名；有效果在生效时不能再用
+  // 开始一个道具效果。kind 为 'ball' 或装置名；有效果在生效时不能再用
   function useEffect(kind: EffectKind): boolean {
     if (car.effect) return false;
     if (kind === 'ball') { startBall(); car.effect = { kind, t: C.BALL_TIME, total: C.BALL_TIME }; return true; }
@@ -313,51 +406,10 @@ export function createPhysics(terrain: Terrain, start: Setup) {
     car.effect = null;
   }
 
-  // ---- 水（浮力、阻力、划水、凹槽里的水，模型在 water.ts） ----
-  const nearPool = (x: number) => terrain.pools.some(p => x > p.x0 - 3 && x < p.x1 + 3);
-  const poolNear = (x: number) => terrain.poolAt(x) || terrain.poolAt(x - 1.5) || terrain.poolAt(x + 1.5);
-  const buoyMul = () => (effectIs('float') ? C.FLOAT_BUOY : 1);
-
-  function waterOnPart(part: Part) {
-    if (car.ghost) return 0;   // 在球里，车是干的
-    const cm = part.body.getWorldCenter();
-    if (!nearPool(cm.x)) return 0;
-    const pool = poolNear(cm.x);
-    if (!pool) return 0;
-    const f = water.partForces(part, pool, buoyMul());
-    if (f.fx || f.fy) part.body.applyForceToCenter(V(f.fx, f.fy), true);
-    if (f.tq) part.body.applyTorque(f.tq, true);
-    return f.n;
-  }
-
-  // 车身凹槽里的水：晃、洒、进水、重量、槽排开的池水
-  function holdStep(dt: number) {
-    const b = car.body.body, cm = b.getWorldCenter();
-    const pool = car.ghost || !nearPool(cm.x) ? null : poolNear(cm.x);
-    const f = water.holdStep(car.hold, car.body, pool, dt, buoyMul());
-    car.water = f.water;
-    if (f.spilled > 0 && !(pool && f.sy < pool.level)) { car.spilled += f.spilled; car.spillAt = V(f.sx, f.sy); }   // 水下洒的看不见
-    if (f.fx || f.fy) b.applyForceToCenter(V(f.fx, f.fy), true);
-    if (f.tq) b.applyTorque(f.tq, true);
-  }
-
-  // 沉到池底的轮子陷进淤泥：拖慢的力按压在泥上的力算（平滑一下，辐条轮一蹦一蹦的也照样陷着）。
-  // 沉底的车整个压在泥里，很慢；浮着的车轮子偶尔蹭到池底，只拖一下
-  function mudStep(dt: number) {
-    for (const w of [car.front, car.rear]) {
-      const load = (w.mudJ || 0) / dt;
-      w.mudJ = 0;
-      w.mudLoad = (w.mudLoad || 0) + (load - (w.mudLoad || 0)) * Math.min(1, dt / C.MUD_SMOOTH);
-      if (car.ghost || w.mudLoad < 0.05) continue;
-      const v = w.body.getLinearVelocity();
-      w.body.applyForceToCenter(V(-v.x * C.MUD_DRAG * w.mudLoad / 10, 0), true);
-      if (w.mudLoad > 1) car.inMud = true;
-    }
-  }
+  // ---------------------------------------------------------------- 每步
 
   function step(dt: number) {
-    car.spilled = 0;
-    // 新换上的字逐步长大；变大技能让轮子逐步放大或缩回
+    // 新换上的零件逐步长大；变大装置让轮子逐步放大或缩回（重建夹具）
     for (const p of parts()) {
       if (p.grow < 1) p.grow = Math.min(1, p.grow + dt / C.GROW_TIME);
       if (p.mul !== p.mulTarget) {
@@ -368,49 +420,58 @@ export function createPhysics(terrain: Terrain, start: Setup) {
       const target = base * Math.round(p.mul * 10) / 10;
       if (Math.abs(target - p.scale) > 1e-6) fitFixtures(p, target);
     }
-    const bb = car.body.body;
-    const a = wrapAngle(bb.getAngle());
-    // 防翻车（力矩按整车质量比例给，重的车不至于扶不动）
-    if (Math.abs(a) > C.TILT_ASSIST_FROM) {
-      const mk = carMass() / C.REF_CAR_MASS;
-      bb.applyTorque((-(a - Math.sign(a) * C.TILT_ASSIST_FROM) * C.TILT_ASSIST_GAIN - bb.getAngularVelocity() * C.TILT_ASSIST_DAMP) * mk, true);
-    }
-    car.submerged = waterOnPart(car.body) + waterOnPart(car.front) + waterOnPart(car.rear);
-    car.inMud = false;
-    if (car.submerged) mudStep(dt);
-    if (car.effect) { if (car.ball) ballStep(); else skillStep(car.effect.kind); }
-    holdStep(dt);
+    if (car.effect && car.effect.kind !== 'ball') skillStep(car.effect.kind, dt);
+    // 马达扭矩看抓地：牵引力受轮子压在地上的力限制。车在水里几乎没有重量，轮子压得很轻，扭矩也就小；
+    // 不这样的话，马达的反扭矩全压在几乎没重量的车身上，车会被自己的轮子掀翻
+    for (const w of [car.front, car.rear]) if (w.joint) w.joint.SetMaxMotorTorque(torqueLimit(w, dt) * motorMul.torque);
+    const bb = car.body.b, x = bb.GetPosition().x;
+    fluid.before(dt, x, view || { x0: x - C.RAIN_BEHIND, x1: x + C.RAIN_AHEAD, top: 0 }, holder());
 
-    world.step(dt, 8, 3);
+    world.Step(dt, stepConf);
+    if (propsHost) propsHost.step(dt);
+
+    fluid.after(holder());
+    car.drops = fluid.held();
+    car.water = car.drops * particleArea();
+    const pool = terrain.poolAt(x);
+    car.submerged = pool && fluid.liveAt(x) && lowestY(bb) < pool.level ? 1 : 0;
+    for (const f of afterStep) f(dt);
 
     if (car.effect) { car.effect.t -= dt; if (car.effect.t <= 0) endEffect(); }
-    // 翻车检测（在球里或飞行时不算）
-    const free = !car.ghost && !effectIs('fly');
-    if (free && Math.cos(a) < -0.2) car.flipTime += dt; else car.flipTime = 0;
+    // 翻车：四脚朝天太久就重新摆正（在球里不算）
+    const a = wrapAngle(car.body.b.GetAngle());
+    if (!car.ghost && Math.cos(a) < -0.2) car.flipTime += dt; else car.flipTime = 0;
     if (car.flipTime > C.FLIP_RESET_AFTER) resetCar();
     // 卡住检测（只用于提示）
-    const x = bb.getPosition().x;
-    if (x > car.lastProgressX + 0.5) { car.lastProgressX = x; car.stuckTime = 0; } else car.stuckTime += dt;
+    const nx = car.body.b.GetPosition().x;
+    if (nx > car.lastProgressX + 0.5) { car.lastProgressX = nx; car.stuckTime = 0; } else car.stuckTime += dt;
   }
 
+  // 车重读数：整车（含装置）+ 车身凹槽里的水。cap：车身端正时凹槽装满能装多少千克水
+  function weight() {
+    const water = car.drops * particleMass();
+    const s = car.body.scale, cap = car.body.shape.cavityArea * s * s * (C.INK_DENSITY / C.INK_SG);
+    return { kg: carMass() + water, water, cap, drops: car.drops };
+  }
+
+  // 关卡机关（#19）：createProps(world, ps, defs, ground) 建好以后挂上来，每步跟着 world.Step 走
+  let propsHost: PropsHost | null = null;
+
   return {
-    world, car, setPart, step, resetCar, useEffect, endEffect, carMass,
-    x: () => car.body.body.getPosition().x,
-    angle: () => wrapAngle(car.body.body.getAngle()),
+    // world：b2World；ps：粒子系统（strictContactCheck 开着）；ground：唯一的静态地面刚体（地面的单面边 + 水池格栅）
+    world, ps: fluid.ps, ground, liquid: fluid, car, afterStep,
+    attachProps: (h: PropsHost | null) => { if (propsHost) propsHost.destroy(); propsHost = h; },
+    props: () => (propsHost ? propsHost.views() : null),
+    propEvents: () => (propsHost ? propsHost.events.splice(0) : []),
+    setPart, step, resetCar, useEffect, endEffect, carMass, weight,
+    setView: (v: View | null) => { view = v; },
+    x: () => car.body.b.GetPosition().x,
+    angle: () => wrapAngle(car.body.b.GetAngle()),
     // 车身凹槽现在的容量（面积）
-    capacity: () => water.capacity(car.body.shape, car.body.body.getAngle()) * car.body.scale * car.body.scale,
-    // 雨滴落在 (x, y)：0 没碰到车身，1 打在笔画上，2 接住了，3 落进槽里但槽满了
-    catchRain(x: number, y: number, vol: number) {
-      const r = car.ghost ? 0 : water.catchRain(car.hold, car.body, x, y, vol);
-      if (r === 2) car.water += vol;
-      return r;
-    },
-    // 槽里的水，给画面画：[{ poly: [x0, y0, ...], line: [x0, y0, x1, y1] }]（世界坐标）
-    waterShapes: () => {
-      const x = car.body.body.getWorldCenter().x, pool = nearPool(x) ? poolNear(x) : null;
-      return water.holdShapes(car.hold, car.body, pool ? pool.level : null);
-    },
-    addWater: (vol: number) => water.addWater(car.hold, car.body, vol),
+    capacity: () => car.body.shape.cavityArea * car.body.scale * car.body.scale,
+    // 往车身凹槽里倒水（工具、标定用）：倒到 frac 成满，返回倒了几个粒子
+    pour: (frac: number) => fluid.pour(holder(), frac),
+    // 画面用的粒子水：{ pos, count, radius, vel }
+    fluid: () => fluid.feed(),
   };
 }
-

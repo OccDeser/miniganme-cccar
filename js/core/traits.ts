@@ -1,36 +1,45 @@
-// 零件的“水性”，给界面用：traits(spec, role) 用 water.ts 同一套公式静态地算，不跑物理。spec 是字或一笔画 { pts }。
-//   车身（role = 'body'）：配一对参考轮子（半径 0.8 米的圆轮）放进深水里，找浮力 = 重力的平衡吃水。
-//     浮沉：浮 = 槽里灌满水也浮着（靠封闭气舱）；半浮 = 槽是空的才浮，接多了雨、槽沿没进水里就会进水沉下去；沉 = 怎么都沉
-//     吃水：车身最低点在水面下多深（浅 / 中 / 深）
-//     接雨量：车身端正时凹槽能盛多少雨滴
+// 零件的“水性”，给造车界面看：traits(spec, role)。不跑物理、不算力，只用几何事实：
+//   质量（墨盖住的面积 × 墨的密度）、气舱面积（闭合笔画围住的、水进不去的面积）、凹槽容量（开口朝上能盛水的面积），
+// 加一个浮沉预估：整车（这个车身 + 一对参考圆轮）排开的水够不够托起自己——阿基米德，按面积比。
+// 粒子水离刚体表面总隔着一层空隙，排开的面积按“物理夹具外扩 WATER_GAP”算（湿面积），托力系数 FLOAT_LIFT——
+// 两个数都是拿全部预设车（11 种轮 × 11 种车身）在 5 米深水箱里跑引擎拟合的，见 docs/physics.md；
+// tools/traits-test.js 把预设车放进水箱跑引擎，断言预估和引擎一致。
+//   车身（role = 'body'）：
+//     浮沉：浮 = 凹槽灌满水也浮着（靠气舱）；半浮 = 凹槽空着才浮（像船，接多了雨或者进了水就沉）；沉 = 怎么都沉
+//     吃水：浮着时车身最低点在水面下多深（按面积找平衡水线），沉的是 null
+//     接雨量：车身端正时凹槽能盛多少个水粒子
 //   轮子（role = 'rear' / 'front' / 'wheel'）：
-//     划水：轴在水下 0.5 米、车速 1 米/秒、按电机转速转一圈，平均往前推多大力（弱 / 中 / 强）
-//     平地抓地：在平地上滚一圈，轴心忽高忽低多少（平稳 / 一般 / 颠簸）；鼓形的轮子还会浮
+//     划水：伸在外面的辐条有多长（笔画在径向上的长度，围成鼓的外圈不算）——桨叶多就划得快
+//     平地抓地：在平地上滚一圈，轴心忽高忽低多少（平稳 / 一般 / 颠簸）
+//     浮：自己就是浮筒（气舱够大）
 // 返回的对象是缓存的，别改它。形状无效时返回 null。
-// （#18 换物理引擎以后要重写，类型先从简）
 import C = require('./config');
-import * as water from './water';
-import { fromStroke, partShape } from './shape';
-import type { HoldComp } from './water';
+import { particleArea } from './fluid';
+import { fromStroke, inkAndAir, partShape } from './shape';
 import type { PartSpec, Pt, Role, Shape, ShapeRole } from './types';
 
 export interface BodyTraits {
   role: 'body'; 浮沉: '浮' | '半浮' | '沉'; 吃水: string; 接雨量: string;
-  draft: number | null; rain: number; capacity: number; text: string;
+  draft: number | null; rain: number; capacity: number; mass: number; air: number; text: string;
 }
 export interface WheelTraits {
   role: 'wheel'; 划水: string; 平地抓地: string; 浮: boolean;
-  thrust: number; torque: number; bump: number; text: string;
+  blade: number; bump: number; mass: number; air: number; text: string;
 }
 export type Traits = BodyTraits | WheelTraits;
 
-const G = water.G;
 // 算车身浮沉时配的参考轮子：半径 0.8 米的圆
 const REF_WHEEL = () => fromStroke(Array.from({ length: 61 }, (_, i): Pt => [0.8 * Math.cos(i / 60 * 2 * Math.PI), 0.8 * Math.sin(i / 60 * 2 * Math.PI)]), 'wheel')!;
-const PADDLE_DEPTH = 0.5;     // 算划水时轴在水下多深（浮着的车大概这么深）
-const PADDLE_V = 1.0;         // 算划水时车速
-const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const level = (v: number, a: number, b: number, s: string | string[]) => (v >= b ? s[2] : v >= a ? s[1] : s[0]);
+// 引擎里每平方米湿面积的托力（千克）：名义密度 × FLOAT_LIFT
+export const liftDensity = () => C.INK_DENSITY / C.INK_SG * C.FLOAT_LIFT;
+// 湿面积：物理夹具（笔画半宽 STROKE_PHYS_TH）外扩 WATER_GAP 之后，墨 + 气舱的面积（不含开口凹槽）
+const wetCache = new WeakMap<Shape, number>();
+export function wetArea(sh: Shape): number {
+  let v = wetCache.get(sh);
+  if (v == null) { const d = inkAndAir(sh.segs, Math.min(sh.th, C.STROKE_PHYS_TH) + C.WATER_GAP); v = d.ink + d.air; wetCache.set(sh, v); }
+  return v;
+}
 
 const cache = new Map<string | null, Traits | null>();
 
@@ -46,89 +55,81 @@ export function traits(spec: PartSpec, role: Role | ShapeRole): Traits | null {
 
 // ---------------------------------------------------------------- 车身
 
-// 水面在车身局部高度 L（车端正）时整车受的浮力（牛）。comps：哪些凹槽是空的（排开的水算浮力）
-function lift(bs: Shape, ws: Shape, L: number, comps: HoldComp[] | null) {
-  const ib = water.info(bs), iw = water.info(ws);
-  const part = (sh: Shape, dy: number, mass: number, nInk: number) => {
-    let F = 0;
-    const a = sh.cell * sh.cell, inkF = mass * G / C.INK_SG / nInk;
-    for (let i = 0; i < sh.cells.n; i++) {
-      const k = sh.cells.kind[i];
-      if (k === 3) continue;
-      const f = clamp((L - sh.cells.y[i] - dy) / sh.cell + 0.5, 0, 1);
-      if (f) F += (k === 1 ? inkF : C.BUOY_DENSITY * G * a) * f;
-    }
-    return F;
-  };
-  const axle = bs.axleY;
-  let F = part(bs, 0, bs.mass, ib.nInk) + 2 * part(ws, axle, ws.mass, iw.nInk);
-  if (comps) {
-    const a = bs.cell * bs.cell;
-    for (const o of comps) for (let t = 0; t < o.h.length; t++) {
-      const f = clamp((L - o.h[t]) / bs.cell + 0.5, 0, 1);
-      if (f <= 0) break;
-      F += C.BUOY_DENSITY * G * a * f;
-    }
-  }
-  return F;
+// 整车浮沉预估：body + 两个 wheel。返回 浮 / 半浮 / 沉。water：车里已经装了多少千克水
+export function floatOf(body: Shape, wheel: Shape, water?: number): BodyTraits['浮沉'] {
+  const rho = liftDensity(), M = body.mass + 2 * wheel.mass + (water || 0);
+  const sealed = wetArea(body) + 2 * wetArea(wheel);   // 凹槽灌满水时排开的面积
+  if (M < rho * sealed) return '浮';
+  if (M < rho * (sealed + body.cavityArea * C.CAVITY_LIFT)) return '半浮';
+  return '沉';
 }
 
-// 平衡水位（车身局部高度）；浮不起来返回 null
-function waterline(bs: Shape, ws: Shape, comps: HoldComp[] | null) {
-  const W = (bs.mass + 2 * ws.mass) * G;
+// 平衡水线（车身局部高度，车端正）：水线以下的墨、气舱（和空的凹槽）面积 × 水的托力 = 整车质量。浮不起来返回 null
+function waterline(bs: Shape, ws: Shape, withCavity: boolean): number | null {
+  const rho = liftDensity(), M = bs.mass + 2 * ws.mass;
+  const below = (sh: Shape, L: number, dy: number, cav: boolean) => {
+    let n = 0;
+    const X = sh.cells, cs = sh.cell;
+    for (let i = 0; i < X.n; i++) {
+      const k = X.kind[i];
+      if (k === 3 && !cav) continue;
+      const f = Math.max(0, Math.min(1, (L - X.y[i] - dy) / cs + 0.5));
+      n += f;
+    }
+    return n * cs * cs;
+  };
+  // 格子数的面积和细网格的面积不完全一样，按比例校一下
+  const scale = (sh: Shape, cav: boolean) => {
+    const coarse = below(sh, 1e9, 0, cav), fine = wetArea(sh) + (cav ? sh.cavityArea * C.CAVITY_LIFT : 0);
+    return coarse > 0 ? fine / coarse : 1;
+  };
+  const kb = scale(bs, withCavity), kw = scale(ws, false);
+  const disp = (L: number) => below(bs, L, 0, withCavity) * kb + 2 * below(ws, L, bs.axleY, false) * kw;
   let lo = bs.bbox.y0 - 2 * ws.reach, hi = bs.bbox.y1 + bs.th;
-  if (lift(bs, ws, hi, comps) < W) return null;
-  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (lift(bs, ws, m, comps) < W) lo = m; else hi = m; }
+  if (rho * disp(hi) < M) return null;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (rho * disp(m) < M) lo = m; else hi = m; }
   return (lo + hi) / 2;
 }
 
 function bodyTraits(bs: Shape): BodyTraits {
   const ws = REF_WHEEL();
-  const bin = water.holdAt(bs, 0);
-  const Lsealed = waterline(bs, ws, null);    // 槽里灌满了水：只剩墨和气舱
-  // 槽是空的：槽沿在水面以下的槽会灌满，不算；去掉之后车更沉，可能又淹掉别的槽，算到不变为止
-  let dry = bin.comps, Lempty: number | null = null;
-  for (;;) {
-    Lempty = dry.length ? waterline(bs, ws, dry) : Lsealed;
-    if (Lempty == null) break;
-    const keep = dry.filter(o => o.rimH > Lempty!);
-    if (keep.length === dry.length) break;
-    dry = keep;
-  }
-  let float: BodyTraits['浮沉'], L: number | null;
-  if (Lsealed != null) { float = '浮'; L = Lempty != null ? Lempty : Lsealed; }
-  else if (Lempty != null) { float = '半浮'; L = Lempty; }
-  else { float = '沉'; L = null; }
+  const f = floatOf(bs, ws);
+  const L = f === '沉' ? null : waterline(bs, ws, f === '半浮');
   const draft = L == null ? null : L - bs.bbox.y0;
-  const drops = Math.round(bin.cap / C.DROP_VOLUME);
+  const drops = Math.round(bs.cavityArea / particleArea());
   const t: BodyTraits = {
     role: 'body',
-    浮沉: float,
+    浮沉: f,
     吃水: draft == null ? '沉底' : level(draft, 0.6, 0.8, '浅中深'),
-    接雨量: drops === 0 ? '不接' : level(bin.cap, 0.12, 0.375, '少中多'),
+    接雨量: drops === 0 ? '不接' : level(bs.cavityArea, 0.8, 2.5, '少中多'),
     draft,                 // 米；沉的是 null
-    rain: drops,           // 端正时最多盛多少滴
-    capacity: bin.cap,     // 平方米
+    rain: drops,           // 端正时最多盛多少个水粒子
+    capacity: bs.cavityArea,   // 平方米
+    mass: bs.mass, air: bs.airArea,
     text: '',
   };
-  t.text = (float === '沉' ? '沉' : float + ' · 吃水' + t.吃水) + ' · 接雨' + t.接雨量;
+  t.text = (f === '沉' ? '沉' : f + ' · 吃水' + t.吃水) + ' · 接雨' + t.接雨量;
   return t;
 }
 
 // ---------------------------------------------------------------- 轮子
 
-function wheelTraits(ws: Shape): WheelTraits {
-  // 划水：转一圈的平均推力
-  const P = water.info(ws).pieces, o = { fx: 0, fy: 0, tq: 0 }, N = 72;
-  let fx = 0, tq = 0;
-  for (let i = 0; i < N; i++) {
-    const a = i / N * 2 * Math.PI;
-    o.fx = 0; o.fy = 0; o.tq = 0;
-    water.paddle(P, 1, 0, -PADDLE_DEPTH, Math.cos(a), Math.sin(a), 0, -PADDLE_DEPTH, PADDLE_V, 0, -C.MOTOR_SPEED, 0, o);
-    fx += o.fx; tq += o.tq;
+// 桨叶长度：每段笔画在径向上的投影长度（辐条整段都是，贴着圆周的几乎没有）；围着气舱的笔画（鼓的外圈）不算
+export function bladeOf(ws: Shape): number {
+  let blade = 0;
+  for (const s of ws.segs) {
+    const mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2, r = Math.hypot(mx, my);
+    if (r < 1e-6) continue;
+    const dx = s[2] - s[0], dy = s[3] - s[1];
+    blade += Math.abs(dx * mx + dy * my) / r;
   }
-  fx /= N; tq /= N;
+  // 闭合的轮子（鼓）：里面的水跟着转，外圈推不动水
+  return ws.closed || ws.airArea > 0.3 ? blade * 0.25 : blade;
+}
+
+function wheelTraits(ws: Shape): WheelTraits {
   // 平地：轮子在地上转一圈，轴心高度 = 字形在“正下方”方向上伸出多远
+  const N = 72;
   let hMin = Infinity, hMax = 0;
   for (let i = 0; i < N; i++) {
     const a = i / N * 2 * Math.PI, dx = Math.sin(a), dy = -Math.cos(a);
@@ -137,21 +138,17 @@ function wheelTraits(ws: Shape): WheelTraits {
     h += ws.th;
     hMin = Math.min(hMin, h); hMax = Math.max(hMax, h);
   }
-  const bump = (hMax - hMin) / hMax;
-  let air = 0;
-  for (let i = 0; i < ws.cells.n; i++) if (ws.cells.kind[i] === 2) air++;
-  air *= ws.cell * ws.cell;
+  const bump = (hMax - hMin) / hMax, blade = bladeOf(ws);
   const t: WheelTraits = {
     role: 'wheel',
-    划水: level(fx, 1.2, 2.8, '弱中强'),
+    划水: level(blade, 1.5, 3.5, '弱中强'),
     平地抓地: level(-bump, -0.42, -0.3, ['颠簸', '一般', '平稳']),
-    浮: air * C.BUOY_DENSITY + ws.mass / C.INK_SG > ws.mass,   // 封闭的轮子气舱够大，自己就是浮筒
-    thrust: fx,            // 牛
-    torque: tq,            // 牛·米，水拖着轮子转的阻力矩（电机最多 MOTOR_TORQUE）
+    浮: (ws.strokeArea + ws.airArea) * liftDensity() > ws.mass,   // 封闭的轮子气舱够大，自己就是浮筒
+    blade,                 // 米
     bump,                  // 轴心起伏 / 半径
+    mass: ws.mass, air: ws.airArea,
     text: '',
   };
   t.text = '划水' + t.划水 + ' · 平地' + t.平地抓地 + (t.浮 ? ' · 会浮' : '');
   return t;
 }
-

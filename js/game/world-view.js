@@ -133,13 +133,16 @@ function createWorldView(G) {
     t += dt;
     const car = session.phys.car;
     const body = car.ball ? car.ball.body : car.body.body, b = body.getPosition(), v = body.getLinearVelocity();
-    // 镜头：按速度往前多看一点，套球时拉远一点
+    // 镜头：按速度往前多看一点，套球时拉远一点；在水池上方时拉远到水面和池底都在画面里，镜头对准水池中间
     look += (Math.max(-0.6, Math.min(1.8, v.x * 0.28)) - look) * Math.min(1, dt * 1.5);
-    zoom += ((car.ball ? 0.82 : 1) - zoom) * Math.min(1, dt * 2);
-    k0 = r.w / 10; k = k0 * zoom;
-    if (!cam.ready) { cam.x = b.x; cam.y = b.y; cam.ready = true; }
+    k0 = r.w / 10;
+    const pool = session.terrain.poolAt(b.x), span = pool ? pool.level - pool.bottom + 2.2 : 0;
+    zoom += (Math.min(car.ball ? 0.82 : 1, pool ? r.h / (span * k0) : 1) - zoom) * Math.min(1, dt * 2);
+    k = k0 * zoom;
+    const ty = pool ? (pool.level + pool.bottom + 1) / 2 - 0.12 * r.h / k : b.y;
+    if (!cam.ready) { cam.x = b.x; cam.y = ty; cam.ready = true; }
     cam.x += (b.x + look - cam.x) * Math.min(1, dt * 6);
-    cam.y += (b.y - cam.y) * Math.min(1, dt * 3);
+    cam.y += (ty - cam.y) * Math.min(1, dt * 3);
     // 洒水效果：从槽沿洒出的地方往下掉
     if (car.spilled > 0.001) {
       const p = car.spillAt || car.body.body.getWorldPoint({ x: 0, y: car.body.shape.bbox.y1 * 0.6 });
@@ -605,29 +608,12 @@ function createWorldView(G) {
     return [sx(p.x + lx * c - ly * s), sy(p.y + lx * s + ly * c)];
   };
 
-  // 车身凹槽里接到的水（session.phys.waterShapes() 给的世界坐标多边形）：水下偏青，水面一道亮线
-  function drawHeld(ctx, held) {
-    ctx.save();
-    for (const w of held) {
-      ctx.beginPath();
-      for (let i = 0; i < w.poly.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, sx(w.poly[i]), sy(w.poly[i + 1]));
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(52,128,150,0.8)';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(sx(w.line[0]), sy(w.line[1])); ctx.lineTo(sx(w.line[2]), sy(w.line[3]));
-      ctx.strokeStyle = 'rgba(214,240,246,0.95)'; ctx.lineWidth = Math.max(1.2, 0.035 * k); ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  // 整车：技能效果（在车后面）→ 阴影、连接件、后轮、接到的水（先画水，笔画盖在上面）、车身、前轮、轮毂盖 → 套着的球 → 技能标签
+  // 整车：技能效果（在车后面）→ 阴影、连接件、后轮、车身、前轮、轮毂盖 → 套着的球 → 技能标签（车里接到的水是粒子，和池水一起画）
   function drawPart(ctx, session) {
-    const car = session.phys.car, held = car.water > 0 ? session.phys.waterShapes() : null;
+    const car = session.phys.car;
     const pose = part => { const b = part.body, p = b.getPosition(); return { shape: part.shape, x: sx(p.x), y: sy(p.y), angle: b.getAngle(), s: part.scale }; };
     drawSkill(ctx, car, session);
-    drawCar(ctx, k, { rear: pose(car.rear), body: pose(car.body), front: pose(car.front) },
-      held && held.length ? { beforeBody: c => drawHeld(c, held) } : null);
+    drawCar(ctx, k, { rear: pose(car.rear), body: pose(car.body), front: pose(car.front) }, null);
     if (car.ball) drawBall(ctx, car.ball);
     drawSkillTag(ctx, car);
   }
@@ -836,6 +822,22 @@ function createWorldView(G) {
       ctx.restore();
     }
   }
+  // 水池格栅：车开在格栅上，水能从格栅底下的水道流过去（见 js/core/terrain.ts）
+  function drawGrates(ctx, tr, v) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(62,66,70,0.95)'; ctx.lineWidth = Math.max(1.5, C.GRATE_TH * k); ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (const p of tr.pools) {
+      if (p.x1 < v.x0 || p.x0 > v.x1 || !p.grate) continue;
+      for (const [x0, y0, x1, y1] of p.grate) {
+        if (x1 < v.x0 || x0 > v.x1) continue;
+        const l = Math.hypot(x1 - x0, y1 - y0) || 1, ox = (y1 - y0) / l * C.GRATE_TH / 2, oy = -(x1 - x0) / l * C.GRATE_TH / 2;
+        ctx.moveTo(sx(x0 + ox), sy(y0 + oy)); ctx.lineTo(sx(x1 + ox), sy(y1 + oy));
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
   function drawWater(ctx, th, tr, v, now) {
     const wt = th.water, cim = img('caustics'), CT = tex('caustics');
     for (const p of tr.pools) {
@@ -961,6 +963,7 @@ function createWorldView(G) {
     const props = propsOf(session), fluid = fluidOf(session);
     if (props) drawProps(ctx, th, props, v);
     drawSediment(ctx, tr, v);
+    drawGrates(ctx, tr, v);
     drawDims(ctx, th, tr, v, car.body.body.getPosition().x);
     drawFx(ctx, false);
 

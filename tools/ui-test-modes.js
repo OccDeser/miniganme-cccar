@@ -11,6 +11,8 @@ const { harness } = require('./ui-test.js');
 
 const SHARE_IMG = path.join(__dirname, '..', 'assets', 'ui', 'share.jpg');
 
+// 无尽之路用的种子。换种子要先确认默认的车（「口」车身）在这条路上会卡住 10 秒
+const ENDLESS_SEED = 5;
 // 快进：比赛里每帧走 0.1 秒（物理照常按固定步长算，只是少画几帧）
 function fastUntil(T, cond, max) { let n = 0; while (!cond() && n++ < max) T.step(1, 0.1); T.until(() => !T.G.isFading(), 60); return cond(); }
 
@@ -69,7 +71,10 @@ function modesFlow(H, out) {
 
   // ---- 无尽之路 ----
   T.step(40);
-  T.tap(T.L().endless, '无尽之路'); T.expect(T.toScene('setup'), '进入备车');
+  // 无尽之路的路是随机的，这里定死一条（种子 ENDLESS_SEED）：「十口十」开出去会在一段时间后卡住
+  const rnd = Math.random; Math.random = () => (ENDLESS_SEED + 0.5) / 1e9;
+  T.tap(T.L().endless, '无尽之路'); Math.random = rnd;
+  T.expect(T.toScene('setup'), '进入备车');
   T.expect(T.S().mode === 'endless', '备车是无尽模式');
   T.shot('m06-endless-setup');
   T.tap(T.L().tabs.body, '车身'); T.write('口');
