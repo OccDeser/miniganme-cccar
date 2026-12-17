@@ -18,8 +18,8 @@
 //                bearing 轴承摩擦（3 牛·米：马达速度 0、限扭矩，没人压着时板停在原处不晃）
 //   weighbridge  x 称重台左端；y 台面离地高（0.45，空载时）；w 台长（4.8）；travel 台子能下沉多少（= y，压到底和路面平）；
 //                need 开门要的重量（5 千克，含车里的水）；ramp 上台的引坡长（1.8）；gap 台子右端到闸门（0.25）；
-//                gateH 闸门高（1.8）；lift 闸门升多高（3.4，比最高的车高）。台子和闸门用一根滑轮钢缆连着（b2PulleyJoint），闸门就是配重
-//   plankbridge  x 左岸桥头；y 桥面离地（0）；span 跨度（5）；n 板数（span / 1 取整）；thick（0.18）；limit 限重（4.5 千克）；
+//                gateH 闸门高（2.4：再矮，星形、桨叶轮子能扒着门顶翻过去）；lift 闸门升多高（3.4，比最高的车高）。台子和闸门用一根滑轮钢缆连着（b2PulleyJoint），闸门就是配重
+//   plankbridge  x 左岸桥头；y 桥面离地（−0.5：桥面比两岸低半米，下桥要爬个坎，车在桥中间时关节受力最大，压断了车就掉下去）；span 跨度（5）；n 板数（span / 1 取整）；thick（0.18）；limit 限重（4.5 千克）；
 //                density（0.6）；play 板间关节的转角余量（0.06 弧度）
 //   pontoon      x 左岸（池边）；y 桥面相对左岸（默认自动：浮在 x 处的水面上）；span 两岸之间（10）；n 节数（span / 2.2 取整）；
 //                thick 浮箱高（0.3，越厚载重越大）；density（0.25）；play 节间转角余量（0.35）。两头用松的缆拴在岸上的系缆桩，整串浮在水上。
@@ -111,7 +111,7 @@ export interface Props {
 // ---------------------------------------------------------------- 常量
 export const PROPS = {
   G: 10,
-  PLANK_K: 1.0,           // 木板桥：关节反力上限 = PLANK_K × 限重 × g。实测车过桥时最大的关节反力是 0.94～1.16 × 车重（tools/props-test.ts plankbridge）
+  PLANK_K: 2.0,           // 木板桥：关节反力上限 = PLANK_K × 限重 × g。桥面低半米时实测真车（预设零件）过桥的最大关节反力是 1.2～2.3 × 车重，车越快、轮子越颠越大（tools/verify.js 3-2）
   PLANK_TAU: 0.15,        //   反力先低通（秒），一帧的冲击尖峰不算
   SCALE_TAU: 0.25,        // 称重读数的低通（秒）
   SCALE_FRICTION: 0.03,   // 称重台导轨的摩擦（马达速度 0、限力 = 这个 × need × g），让台子停得住
@@ -359,7 +359,7 @@ class Weighbridge implements Mech {
   groundA: Pt; groundB: Pt; rampPoly: Pt[]; board: Pt;
   constructor(private c: Ctx, readonly id: string, readonly def: WeighbridgeDef) {
     const x = def.x, w = def.w ?? 4.8, top = def.y ?? 0.45, th = 0.3, gateW = 0.3;
-    const gateH = def.gateH ?? 1.8, lift = def.lift ?? 3.4, ramp = def.ramp ?? 1.8, gap = def.gap ?? 0.25;
+    const gateH = def.gateH ?? 2.4, lift = def.lift ?? 3.4, ramp = def.ramp ?? 1.8, gap = def.gap ?? 0.25;
     this.need = def.need ?? 5; this.lift = lift; this.travel = def.travel ?? top;
     const gy = this.gy = c.groundAt(x - 0.05);
     const tag = (part: string): PropTag => ({ id, type: 'weighbridge', part });
@@ -423,7 +423,7 @@ class Plankbridge implements Mech {
     const span = def.span ?? 5, n = def.n ?? Math.max(2, Math.round(span)), th = def.thick ?? 0.18, play = def.play ?? 0.06;
     this.limit = def.limit ?? 4.5;
     this.limitF = PROPS.PLANK_K * this.limit * G;
-    const y = def.y ?? 0;
+    const y = def.y ?? -0.5;
     const a: Pt = [def.x, c.groundAt(def.x - 0.3) + y - th / 2], b: Pt = [def.x + span, c.groundAt(def.x + span + 0.3) + y - th / 2];
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]) / n, ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
     const at = (i: number): Pt => [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n];

@@ -2,6 +2,8 @@
 // 光看数字（用时、过没过关）看不出车在水里是浮是沉、接的水是不是平的，改物理一定要拍胶片看。
 //   npx tsx tools/film.js [场景名 ...] [--out 目录]      不写场景名就全拍（标定那几卷除外），默认输出到 shots/film/
 //   npx tsx tools/film.js 3-3                          拍一关：用 verify.js 里记下来的第一个解法（开局 + 道具脚本）
+//   npx tsx tools/film.js 3-3:2 3-3:trap 3-3:trap2     第二个解法、第一个陷阱、第二个陷阱
+//   npx tsx tools/film.js levels                       每关拍第一个解法和第一个陷阱（48 卷）
 //   npx tsx tools/film.js calib                        只拍标定那几卷（docs/level-design.md 第 1 节的表，calib-test.js 断言同样的事）
 // 每张图下面标着：时间、车身位置、车里的水（粒子数）、速度。最后打印各场景的平均水平速度。
 const fs = require('fs');
@@ -51,18 +53,29 @@ const SCENES = {
   'calib-ramp25': { segs: RAMP, picks: car('paddle', 'box', 'paddle'), start: 1, every: 0.5, frames: 12, calib: true },
 };
 
-// 关卡编号 → 用 verify.js 里记下来的第一个解法拍
-function levelScene(id) {
+// 关卡编号 → 用 verify.js 里记下来的解法（或陷阱）拍。'3-3' 第一个解法，'3-3:2' 第二个，'3-3:trap' 第一个陷阱，'3-3:trap2' 第二个
+function levelScene(name) {
   const { SOL } = require('./verify.js');
-  const sol = SOL[id] && SOL[id].sols[0];
+  const { parseSetup } = require('./sim.js');
+  const [id, which] = name.split(':');
+  const m = /^(trap)?(\d*)$/.exec(which || '');
+  if (!SOL[id] || !m) return null;
+  const list = m[1] ? SOL[id].traps : SOL[id].sols, sol = list[(+m[2] || 1) - 1];
   if (!sol) return null;
-  const c = Array.from(sol[0]);
-  return { level: id, picks: car(c[0], c[1], c[2]), script: sol[1], start: 0.5, every: 0.7, frames: 30 };
+  const lv = require('../js/core/levels.js').find(l => l.id === id);
+  const len = lv.segments.reduce((a, s) => a + (s.len || s.w || 0), 0);
+  // 关越长、拍得越稀，一卷 36 张左右（6 列 6 行）
+  const every = Math.max(0.5, Math.min(1.4, (lv.targetTime || 20) / 30));
+  return { level: id, picks: parseSetup(sol[0]), script: sol[1], start: 0.3, every, frames: 36, len, whole: true, cw: 300 };
 }
 
-// 道具脚本：「x:ball」「x:skill:部位」「x:swap:部位:字」，车开到 x 米时用
+// 道具脚本：同 sim.js，「x:动作」车开到 x 米时用，「tX:动作」第 X 秒用；动作是 ball、swap:部位:预设名，或装置名
 function parseScript(str) {
-  return (str || '').split(',').filter(Boolean).map(t => { const [x, kind, a, b] = t.split(':'); return { x: +x, kind, a, b }; });
+  return (str || '').split(',').filter(Boolean).map(t => {
+    const [at, kind, a, b] = t.split(':');
+    const byTime = at[0] === 't';
+    return { x: +(byTime ? at.slice(1) : at), byTime, kind, a, b };
+  });
 }
 
 function film(name, sc, out) {
@@ -70,7 +83,10 @@ function film(name, sc, out) {
   T.toScene('title', 2000);
   const LEVELS = require('../js/core/levels.js');
   let li = 0;
-  if (sc.level) li = LEVELS.findIndex(l => l.id === sc.level);
+  if (sc.level) {
+    li = LEVELS.findIndex(l => l.id === sc.level);
+    delete LEVELS[li].teach;   // 新手引导会把比赛停住，拍胶片不要
+  }
   else {
     const L0 = LEVELS[0];
     for (const k of Object.keys(L0)) if (!['chapter', 'index', 'id'].includes(k)) delete L0[k];
@@ -94,11 +110,11 @@ function film(name, sc, out) {
   const run = n => {
     for (let i = 0; i < n && !s().result; i++) {
       const x = ph().x();
-      while (plan.length && x >= plan[0].x) {
+      while (plan.length && (plan[0].byTime ? s().time >= plan[0].x : x >= plan[0].x)) {
         const p = plan.shift();
         let ok;
         if (p.kind === 'ball') ok = s().useBall();
-        else if (p.kind === 'skill') ok = s().useSkill(p.a);
+        else if (['fly', 'dash', 'jump', 'float', 'steady', 'grow'].includes(p.kind)) ok = s().useGadget(p.kind);
         else if (p.kind === 'swap') { ok = s().beginSwap(p.a) && s().swapWrite(p.b) === 'applied'; s().endSwap(); }
         used.push(x.toFixed(0) + 'm ' + p.kind + (p.a ? ':' + p.a : '') + (ok ? '' : '(没用成)'));
       }
@@ -109,14 +125,16 @@ function film(name, sc, out) {
       T.step(1);
     }
   };
-  const R0 = T.S().L.world, cw = sc.whole ? 200 : 230, ch = sc.whole ? Math.round(200 * R0.h / R0.w) : 170, cols = 6, rows = Math.ceil(sc.frames / cols);
+  const R0 = T.S().L.world, cw = sc.whole ? (sc.cw || 200) : 230, ch = sc.whole ? Math.round(200 * R0.h / R0.w) : 170, cols = 6, rows = Math.ceil(sc.frames / cols);
   const sheet = createCanvas(cw * cols, (ch + 18) * rows);
   const sx = sheet.getContext('2d');
   sx.fillStyle = '#fff'; sx.fillRect(0, 0, sheet.width, sheet.height);
   const screen = T.G.ctx.canvas;
   run(Math.round(sc.start * 60));
   const x0 = ph().car.body.b.GetPosition().x, t0 = s().time;
+  let shots = 0;
   for (let i = 0; i < sc.frames; i++) {
+    shots = i + 1;
     const r = T.S().L.world, cx = r.x + r.w * 0.32, cy = r.y + r.h * 0.62;
     const col = i % cols, row = Math.floor(i / cols);
     if (sc.whole) sx.drawImage(screen, r.x, r.y, r.w, r.h, col * cw, row * (ch + 18), cw, ch);
@@ -128,7 +146,10 @@ function film(name, sc, out) {
     run(Math.round(sc.every * 60));
   }
   const f = path.join(out, name + '.png');
-  fs.writeFileSync(f, sheet.toBuffer('image/png'));
+  // 提前到终点（或失败）就把下面空着的行裁掉
+  const usedH = Math.ceil(shots / cols) * (ch + 18), cut = createCanvas(sheet.width, usedH);
+  cut.getContext('2d').drawImage(sheet, 0, 0);
+  fs.writeFileSync(f, cut.toBuffer('image/png'));
   const dx = ph().car.body.b.GetPosition().x - x0, dt = s().time - t0;
   const res = s().result ? (s().result.win ? ' 过关' : ' 失败') : '';
   console.log(name.padEnd(20) + ' 平均速度 ' + (dx / dt).toFixed(2) + ' 米/秒' + res + (used.length ? ' | 道具 ' + used.join(' ') : '') + '  → ' + f);
@@ -141,12 +162,13 @@ if (require.main === module) {
   fs.mkdirSync(out, { recursive: true });
   let names = args.length ? args : Object.keys(SCENES).filter(n => !SCENES[n].calib);
   if (names.length === 1 && names[0] === 'calib') names = Object.keys(SCENES).filter(n => SCENES[n].calib);
+  if (names.length === 1 && names[0] === 'levels') names = [].concat(...require('../js/core/levels.js').map(l => [l.id, l.id + ':trap']));
   // 先把素材图解码好，胶片里才有世界美术（天空、地面、水池……），不然是朴素的纯色
   preload().then(() => {
     for (const n of names) {
-      const sc = SCENES[n] || (/^\d-\d$/.test(n) ? levelScene(n) : null);
+      const sc = SCENES[n] || (/^\d-\d(:|$)/.test(n) ? levelScene(n) : null);
       if (!sc) { console.error('没有这个场景：' + n + '，可选：' + Object.keys(SCENES).join(' ') + '，或关卡编号如 3-3'); process.exitCode = 1; continue; }
-      film(n, sc, out);
+      film(n.replace(':', '-'), sc, out);
     }
   }).catch(e => { console.error(e.stack || e); process.exit(1); });
 }

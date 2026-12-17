@@ -5,7 +5,7 @@
 //   分类   每隔几步看一遍：在车身凹槽里的粒子（接住的雨、灌进来的池水）一直留着，并且计数（车上有多少水，只是读数）；
 //          在活着的池子里的粒子一直留着；其他的（溅出去的、洒在地上的）给一个寿命，到时间消失。
 // 粒子硬上限 PARTICLE_CAP：到了上限就不再发雨。
-import { b2PolygonShape, b2Transform, b2Vec2 } from '@box2d/core';
+import { b2BodyType, b2PolygonShape, b2Transform, b2Vec2 } from '@box2d/core';
 import type { b2Body, b2World } from '@box2d/core';
 import { b2ParticleFlag, b2ParticleGroupDef, b2ParticleSystemDef } from '@box2d/particles/dist/particles/src';
 import type { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
@@ -83,6 +83,19 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     gd.color.SetRGBA(0, 0, 0, 0);
     ps.CreateParticleGroup(gd);
     for (const bar of pool.grate) ps.DestroyParticlesInShape(barShape(bar), ident);
+    // 池子里的静态外形（机关加在地面上的码头、水底栅栏……）里面不能有水：灌水时按池壳的范围找出来，删掉里面的粒子
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of pool.shell) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    for (let b = world.GetBodyList(); b; b = b.GetNext()) {
+      if (b.GetType() !== b2BodyType.b2_staticBody) continue;
+      for (let f = b.GetFixtureList(); f; f = f.GetNext()) {
+        const sh = f.GetShape();
+        if (f.IsSensor() || !(sh instanceof b2PolygonShape)) continue;
+        const a = f.GetAABB(0);
+        if (a.upperBound.x < x0 || a.lowerBound.x > x1 || a.upperBound.y < y0 || a.lowerBound.y > y1) continue;
+        ps.DestroyParticlesInShape(sh, b.GetTransform());
+      }
+    }
   }
 
   // 删掉一个池子的水（车里的水不删：车会带着它走）
@@ -115,23 +128,37 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   let rainAcc = 0;
   const pd = { flags: WATER, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0 };
 
+  // 一直下雨的地方（机关的容器上方，比如吊桥的水桶）：不管镜头在哪都下，不然桶里的水多少要看镜头跟得多紧
+  const always: [number, number][] = [];
+  function spray(g: typeof rains[number], x0: number, x1: number, dt: number) {
+    if (x1 <= x0) return;
+    rainAcc += C.RAIN_RATE * (x1 - x0) * dt;
+    while (rainAcc >= 1) {
+      rainAcc -= 1;
+      if (ps.GetParticleCount() >= C.PARTICLE_CAP - 8) continue;   // 到上限了：这一滴不发
+      pd.position.Set(x0 + rand() * (x1 - x0), g.nozzle - rand() * 0.3);
+      pd.velocity.Set(-0.6, -C.RAIN_SPEED);
+      pd.lifetime = C.RAIN_LIFE;
+      ps.CreateParticle(pd);
+    }
+  }
   function rain(dt: number, view: View) {
     for (const g of rains) {
       const x0 = Math.max(g.z.x0, view.x0), x1 = Math.min(g.z.x1, view.x1);
-      if (x1 <= x0) continue;
-      rainAcc += C.RAIN_RATE * (x1 - x0) * dt;
-      while (rainAcc >= 1) {
-        rainAcc -= 1;
-        if (ps.GetParticleCount() >= C.PARTICLE_CAP - 8) continue;   // 到上限了：这一滴不发
-        pd.position.Set(x0 + rand() * (x1 - x0), g.nozzle - rand() * 0.3);
-        pd.velocity.Set(-0.6, -C.RAIN_SPEED);
-        pd.lifetime = C.RAIN_LIFE;
-        ps.CreateParticle(pd);
+      spray(g, x0, x1, dt);
+      // 镜头外的“一直下”的那几段（和镜头里的那段不重复）
+      for (const [a0, a1] of always) {
+        const b0 = Math.max(g.z.x0, a0), b1 = Math.min(g.z.x1, a1);
+        if (b1 <= b0) continue;
+        if (x1 <= x0 || b1 <= x0 || b0 >= x1) spray(g, b0, b1, dt);
+        else { spray(g, b0, Math.min(b1, x0), dt); spray(g, Math.max(b0, x1), b1, dt); }
       }
     }
   }
 
   // ---- 分类：车里的水一直留着、池子里的一直留着、别的给寿命 ----
+  // 机关的容器（水箱、吊桥的水桶）：倒进去的水一直留着，不然 STRAY_LIFE 秒后就没了。fn(x, y) 为真就留
+  const keepers: ((x: number, y: number) => boolean)[] = [];
   let steps = 0, held = 0, leaked = 0;
   function classify(holder: Holder | null) {
     const pos = ps.GetPositionBuffer(), exp = ps.GetExpirationTimeBuffer(), n = ps.GetParticleCount();
@@ -144,6 +171,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
       if (k === 3) held++;
       else if (k === 2) leaked++;
       if (!keep) for (const o of pools) if (o.live && p.x > o.pool.x0 - 0.3 && p.x < o.pool.x1 + 0.3 && p.y < o.pool.level + 0.5) { keep = true; break; }
+      if (!keep) for (const fn of keepers) if (fn(p.x, p.y)) { keep = true; break; }
       const finite = exp[i] > 0;
       if (keep && finite) ps.SetParticleLifetime(i, 0);
       else if (!keep && !finite) ps.SetParticleLifetime(i, C.STRAY_LIFE);
@@ -174,9 +202,10 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     const pos = ps.GetPositionBuffer(), n = ps.GetParticleCount();
     for (let i = 0; i < n; i++) if (kindAt(h, pos[i].x, pos[i].y) === 2) ps.DestroyParticle(i);
   }
-  function clearCircle(cx: number, cy: number, R: number) {
+  // keep：这辆车车身凹槽里的水留着（套球的时候车里的水跟着车走）
+  function clearCircle(cx: number, cy: number, R: number, keep?: Holder) {
     const pos = ps.GetPositionBuffer(), n = ps.GetParticleCount();
-    for (let i = 0; i < n; i++) if (Math.hypot(pos[i].x - cx, pos[i].y - cy) < R) ps.DestroyParticle(i);
+    for (let i = 0; i < n; i++) if (Math.hypot(pos[i].x - cx, pos[i].y - cy) < R && !(keep && kindAt(keep, pos[i].x, pos[i].y) === 3)) ps.DestroyParticle(i);
   }
 
   // 往车身凹槽里倒水（工具、标定用）：凹槽格里按粒子间距铺，从低往高铺到 frac 成
@@ -221,6 +250,8 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     held: () => held,          // 车身凹槽里的粒子数（每 CLASSIFY_EVERY 步更新）
     leaked: () => leaked,      // 漏进封闭气舱的粒子数（应该是 0，测试用）
     count: () => ps.GetParticleCount(),
+    keep: (fn: (x: number, y: number) => boolean) => { keepers.push(fn); },
+    alwaysRain: (x0: number, x1: number) => { always.push([x0, x1]); },
   };
 }
 

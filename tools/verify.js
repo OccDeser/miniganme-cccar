@@ -1,176 +1,299 @@
-// 关卡验收：每关跑完整字池（不用道具）、默认的字、记下来的解法；要道具的关再用一个通用道具脚本跑完整字池。
-//   npx tsx tools/verify.js                 全部 24 关（多进程并行），最后打一张一行一关的表
-//   npx tsx tools/verify.js 3-2 3-3         只验这几关
-//   QUICK=1 npx tsx tools/verify.js         用小字池，快速看一眼
-// 解法和通用脚本写在下面 SOL 里：开局三个字（后轮 车身 前轮）+ 按位置触发的道具脚本（格式见 sim.js）。
+// 关卡验收（#1、#7）。每关记下来：
+//   sols   解法：[车, 道具脚本, 期望星数]。车写预设名「后轮/车身/前轮」，脚本格式见 tools/sim.js。
+//          每个解法都要在 3 个种子上、再加开头多 2 米平路（shift）上都过，星数不少于期望，而且不翻车；每关至少一个解法拿得到 ★★★
+//   traps  陷阱车：[车, 道具脚本, 期望, 原因]。期望 'fail' = 过不去，'no3' = 拿不到第三颗星（多半过得去，差在第三颗星的要求上）；
+//          原因是一串检查（全要成立），说明它是按设计的原因输的：
+//            ev:类型  出过这个机关事件（bridgeBroke gateOpen springFire bridgeDown pontoonSink tankFull）   !ev:类型  没出过
+//            x<数     最后停在这个位置之前（卡在哪个障碍前）   wet  车身泡过水   !wet  没泡过   hit  被摆锤撞过   flip  翻过车
+//            ink>数   墨超了   drops<数  到终点时车里的水少于这么多滴   kg>数  最重的时候超过这么多千克
+//   noShift 这关不做 shift 测试的理由（时机类的关：开头多 2 米，车到机关的时刻就变了，本来就该不一样）
+// 再用一组常用车（不用道具）扫全部关卡，打一张矩阵（#7）：没有哪辆车每关都三星（不“通吃”）。
+//   npx tsx tools/verify.js                 全部：解法 + 陷阱 + 矩阵（多进程并行）
+//   npx tsx tools/verify.js 3-2 3-3         只验这几关的解法和陷阱
+//   npx tsx tools/verify.js --matrix        只扫矩阵；--no-matrix 不扫
+//   JOBS=8 npx tsx tools/verify.js          并行进程数（默认 CPU 数 − 2）
 const os = require('os');
-const path = require('path');
 const { spawn } = require('child_process');
 
-// gen：要道具的关，给所有开局用的通用脚本（多半是先把前轮换成技能字再用技能）
-// sols：验证过的解法（至少 3 种不同开局）。这张表是旧物理（planck + 自己算的浮力、划水、道具力）下记的；
-//   #18 换成引擎物理以后，第二至四章大多过不了（见 docs/physics.md 的“已知问题”），要按新物理重新设计关卡、重记解法
 const SOL = {
-  '1-1': { sols: [['十一十', ''], ['口一口', ''], ['十山十', '']] },
-  '1-2': { sols: [['十一十', ''], ['口山口', ''], ['田山田', '']] },
-  '1-3': { sols: [['口一口', ''], ['田一田', ''], ['田山田', '']] },
-  '1-4': { sols: [['十一十', ''], ['王山王', ''], ['田山田', '']] },
-  '1-5': { sols: [['十一十', ''], ['田山田', ''], ['口山口', '']] },
-  '1-6': { sols: [['十一十', ''], ['口山口', ''], ['车回车', '']] },
-  '2-1': { sols: [['口一口', ''], ['回口回', ''], ['口山口', '']] },
-  '2-2': { sols: [['口一口', ''], ['口凹口', ''], ['回山回', '']] },
-  '2-3': { sols: [['口一口', ''], ['口口口', ''], ['回凹回', '']] },
+  // ---- 第一章 基础测试
+  '1-1': { focus: '墨：轻车省墨', sols: [['small/bar', '', 3], ['circle/box', '', 2]], traps: [['circle/box', '', 'no3', 'ink>12']] },
+  '1-2': {
+    focus: '跨坑：轮子大小、车重；球',
+    sols: [['big/box', '', 3], ['big/boat', '', 2], ['circle/box', '21:ball', 2]],
+    traps: [['small/bar', '', 'fail', 'x<30'], ['circle/box', '', 'fail', 'x<30']],
+  },
+  '1-3': {
+    focus: '高台：大轮子搭得上，很轻的车扒得上；球',
+    sols: [['big/box', '', 3], ['small/bar', '', 3], ['circle/box', '9:ball', 2]],
+    traps: [['circle/box', '', 'fail', 'x<18'], ['square/box', '', 'fail', 'x<18']],
+  },
+  '1-4': { focus: '跷板：谁都过，比墨', sols: [['small/bar', '', 3], ['circle/box', '', 2]], traps: [['circle/box', '', 'no3', 'ink>11']] },
+  '1-5': {
+    focus: '推箱：太轻、辐条轮顶着箱子会翘头翻车',
+    sols: [['circle/box', '', 3], ['big/box', '', 3], ['circle/cup', '', 3]],
+    traps: [['small/bar', '', 'no3', 'flip'], ['paddle/box', '', 'no3', 'flip']],
+  },
+  '1-6': { focus: '接雨', sols: [['circle/cup', '', 3], ['circle/bucket', '', 3]], traps: [['circle/box', '', 'no3', 'drops<30']] },
+  // ---- 第二章 涉水测试
+  '2-1': { focus: '浅水：车身不沾水', sols: [['big/box', '', 3], ['circle/bar', '', 3]], traps: [['circle/box', '', 'no3', 'wet'], ['paddle/box', '', 'no3', 'wet']] },
+  '2-2': {
+    focus: '深水：要浮又要划',
+    sols: [['paddle/hull', '', 3], ['hook/box', '', 3], ['circle/box', '9:swap:rear:paddle', 1]],
+    traps: [['circle/box', '', 'fail', 'x<30'], ['small/bar', '', 'fail', 'x<30']],
+  },
+  '2-3': {
+    focus: '拦网：要沉、还要矮',
+    sols: [['small/bar', '', 3], ['small/slab', '', 2]],
+    traps: [['paddle/hull', '', 'fail', 'x<23'], ['circle/bar', '', 'fail', 'x<23']],
+  },
   '2-4': {
-    gen: '9:skill:body,9:skill:front,9:skill:rear,44:skill:body,44:skill:front,44:skill:rear',
-    sols: [['十舟十', '9:skill:body,44:skill:body'], ['十船十', '9:skill:body,44:skill:body'], ['米舟米', '9:skill:body,44:skill:body'], ['舟一舟', '9:skill:front,44:skill:front'], ['口舟口', '9:skill:body,44:skill:body']],
+    focus: '浮桥：轻车干着过，重车压沉',
+    sols: [['circle/bar', '', 3]],
+    traps: [['big/boat', '', 'fail', 'x<26'], ['small/bar', '', 'no3', 'wet']],
   },
-  '2-5': { sols: [['口一口', ''], ['口口口', ''], ['回凹回', '']] },
+  '2-5': {
+    focus: '雨后深水：开口车身接满水就沉',
+    sols: [['hook/box', '', 3]],
+    traps: [['paddle/cup', '', 'fail', 'x<50 kg>5']],
+  },
   '2-6': {
-    gen: '9:skill:body,9:skill:front,9:skill:rear,112:skill:body,112:skill:front,112:skill:rear',
-    sols: [['十舟十', '9:skill:body,112:skill:body'], ['口舟口', '9:skill:body,112:skill:body'], ['回舟回', '68:skill:body,112:skill:body'], ['米船米', '68:skill:body,112:skill:body'], ['口一口', '']],
+    focus: '喷射装置：会浮不会划的车靠反冲',
+    sols: [['big/boat', '13:fly,t7:fly', 2], ['paddle/hull', '', 3]],
+    traps: [['big/boat', '', 'fail', 'x<28']],
   },
-  '3-1': { gen: '8:swap:rear:口', sols: [['十一十', '8:swap:rear:口'], ['十一十', '8:swap:rear:回'], ['口一口', ''], ['口山口', '']] },
-  '3-2': { gen: '9:ball,86:ball', sols: [['十一十', '9:ball,86:ball'], ['口一口', '9:ball,86:ball'], ['十口十', '9:ball,86:ball'], ['口山口', '10:ball,87:ball'], ['口凹口', '9:ball,86:ball']] },
+  // ---- 第三章 障碍测试
+  '3-1': {
+    focus: '称重：要雨水（或配重块）',
+    sols: [['big/boat', '', 3], ['circle/box', '60:steady', 2]],
+    traps: [['gear/box', '', 'fail', '!ev:gateOpen x<70'], ['circle/box', '', 'fail', '!ev:gateOpen x<70']],
+  },
+  '3-2': {
+    focus: '限重木桥：轻车过，重车掉下去',
+    sols: [['small/bar', '', 3], ['circle/bar', '', 2]],
+    traps: [['circle/box', '', 'fail', 'ev:bridgeBroke x<45'], ['big/boat', '', 'fail', 'ev:bridgeBroke x<45']],
+  },
   '3-3': {
-    gen: '8:swap:front:跳,11:skill:front,82:skill:front',
-    sols: [['十一十', '8:swap:front:跳,11:skill:front,82:skill:front'], ['十一十', '8:swap:body:跳,11:skill:body,82:skill:body'], ['口一口', '8:swap:body:跳,11:skill:body,82:skill:body'], ['十口十', '8:swap:body:跳,11:skill:body,82:skill:body'], ['口山口', '8:swap:rear:跳,11:skill:rear,82:skill:rear']],
+    focus: '水炮：顶不住就被推回坑里',
+    sols: [['circle/box', '', 3], ['big/boat', '', 3]],   // big/box 也过，但开头多 2 米时被水柱掀翻过一次
+    traps: [['gear/box', '', 'fail', 'x<26'], ['small/bar', '', 'fail', 'x<26'], ['star/slab', '', 'fail', 'x<26']],
   },
   '3-4': {
-    gen: '8:swap:front:飞,11:skill:front,63:skill:front',
-    sols: [['十一十', '8:swap:front:飞,11:skill:front,63:skill:front'], ['十一十', '8:swap:body:飞,11:skill:body,63:skill:body'], ['口一口', '8:swap:body:飞,11:skill:body,63:skill:body'], ['口飞口', '11:skill:body,63:skill:body'], ['十飞十', '11:skill:body,63:skill:body']],
+    focus: '弹簧板：圆轮、重量合适',
+    sols: [['circle/bar', '', 3]],
+    traps: [['star/slab', '', 'fail', 'ev:springFire x<22'], ['small/bar', '', 'fail', 'ev:springFire x<22']],
   },
   '3-5': {
-    gen: '8:swap:front:大,11:skill:front,67:skill:front',
-    sols: [['十一十', '8:swap:front:大,11:skill:front,67:skill:front'], ['十一十', '8:swap:body:大,11:skill:body,67:skill:body'], ['口一口', '8:swap:front:大,11:skill:front,67:skill:front'], ['十口十', '8:swap:front:大,11:skill:front,67:skill:front'], ['口山口', '8:swap:front:大,11:skill:front,67:skill:front']],
+    focus: '摆锤：车速决定撞不撞',
+    noShift: '时机关：开头多 2 米，车到摆锤的时刻就变了',
+    sols: [['circle/box', '', 3]],
+    traps: [['small/bar', '', 'no3', 'hit']],
   },
   '3-6': {
-    gen: '9:ball,52:swap:front:大,57:skill:front,89:ball',
-    sols: [['十一十', '9:ball,52:swap:front:大,57:skill:front,89:ball'], ['十一十', '9:ball,52:swap:front:飞,57:skill:front,89:skill:front'], ['口一口', '9:ball,52:swap:front:大,57:skill:front,89:ball'], ['十口十', '9:ball,52:swap:front:大,57:skill:front,89:ball'], ['口山口', '9:ball,52:swap:front:大,57:skill:front,89:ball']],
+    focus: '升降台',
+    sols: [['circle/box', '', 3], ['circle/cup', '', 3]],
+    traps: [['paddle/box', '', 'fail', 'x<17']],
   },
+  // ---- 第四章 全天候测试
   '4-1': {
-    gen: '8:swap:front:大,35:skill:front,85:skill:front',
-    sols: [['十一十', '8:swap:front:大,35:skill:front,85:skill:front'], ['十一十', '8:swap:front:跳,35:skill:front,85:skill:front'], ['口一口', '8:swap:front:飞,35:skill:front,85:skill:front'], ['口山口', '8:swap:front:大,35:skill:front,85:skill:front'], ['十山十', '8:swap:rear:跳,35:skill:rear,85:skill:rear']],
+    focus: '先重后轻：配重块只挂 5 秒',
+    sols: [['small/bar', '29:steady', 3]],
+    traps: [['small/bar', '', 'fail', '!ev:gateOpen x<38'], ['big/boat', '', 'fail', 'ev:gateOpen ev:bridgeBroke']],
   },
   '4-2': {
-    gen: '8:ball,95:ball',
-    sols: [['十一十', '8:swap:rear:口,95:ball'], ['口一口', '8:ball,95:ball'], ['回凹回', '8:ball,95:ball'], ['口凹口', '8:ball,95:ball'], ['回口回', '8:ball,95:ball']],
+    focus: '雨后陡坡：深桶留得住水',
+    sols: [['circle/bucket', '', 3]],
+    traps: [['circle/cup', '', 'no3', 'drops<26']],
   },
   '4-3': {
-    gen: '8:swap:front:飞,9:skill:front,40:skill:front,84:skill:front',
-    sols: [['十一十', '8:swap:front:飞,9:skill:front,40:skill:front,84:skill:front'], ['十一十', '8:swap:front:跳,9:skill:front,40:skill:front,84:skill:front'], ['口一口', '8:swap:rear:跳,9:skill:rear,40:skill:rear,84:skill:rear'], ['口山口', '8:swap:front:飞,9:skill:front,40:skill:front,84:skill:front'], ['十口十', '8:swap:body:跳,9:skill:body,40:skill:body,84:skill:body']],
+    focus: '雨后弹射：装了水飞不过去',
+    sols: [['circle/box', '', 3], ['big/box', '', 3]],
+    traps: [['circle/cup', '', 'fail', 'ev:springFire x<52'], ['circle/bucket', '', 'fail', 'ev:springFire x<52']],
   },
   '4-4': {
-    gen: '43:swap:front:飞,45:skill:front',
-    sols: [['口一口', '43:swap:front:飞,45:skill:front'], ['口大口', '45:skill:body'], ['回凹回', '43:swap:body:大,45:skill:body'], ['口凹口', '43:swap:body:大,45:skill:body'], ['口山口', '43:swap:body:大,45:skill:body']],
+    focus: '雨下进河里的水桶放吊桥：开慢点',
+    sols: [['star/slab', '', 3], ['small/bar', '', 3], ['hook/box', '', 2]],
+    traps: [['circle/box', '', 'fail', 'x<62'], ['big/box', '', 'fail', 'x<62']],   // 桥没放下就到了河边，掉进河里（停在 55～61 米）
   },
   '4-5': {
-    gen: '8:swap:front:大,60:skill:front,89:skill:front',
-    sols: [['十一十', '8:swap:front:大,60:skill:front,89:skill:front'], ['十一十', '8:swap:front:飞,60:skill:front,89:skill:front'], ['口一口', '8:swap:front:大,60:skill:front,89:skill:front'], ['口山口', '8:swap:front:大,60:skill:front,89:skill:front'], ['井一井', '8:swap:front:大,60:skill:front,89:skill:front']],
+    focus: '雨让车沉，车身要矮，还要带水',
+    sols: [['small/tray', '', 3]],
+    traps: [['small/cup', '', 'fail', 'x<48'], ['paddle/hull', '', 'fail', 'x<48'], ['small/bar', '', 'no3', 'drops<8']],
   },
   '4-6': {
-    gen: '8:swap:front:大,17:ball,74:skill:front,109:ball,153:skill:front',
-    sols: [['十一十', '8:swap:front:大,17:ball,74:skill:front,109:ball,153:skill:front'], ['口一口', '8:swap:front:飞,17:skill:front,74:skill:front,109:ball,153:skill:front'], ['口山口', '8:swap:front:大,17:ball,74:skill:front,109:ball,153:skill:front'], ['口凹口', '17:ball,60:swap:front:大,74:skill:front,109:ball,153:skill:front'], ['回一回', '8:swap:front:大,17:ball,74:skill:front,109:ball,153:skill:front']],
+    focus: '沉、轻、跨坑、接雨：重画一次、球一个',
+    sols: [['small/bar', '40:swap:body:cup,50:ball', 3]],
+    traps: [['paddle/hull', '', 'fail', 'x<23'], ['small/cup', '50:ball', 'fail', 'x<23'], ['small/bar', '50:ball', 'no3', 'drops<20']],
   },
 };
 
-// 地形要点：去掉平路，同类相邻的合并计数，如「坑3/1.6 水30/2.6×2 阶1×1.5」
-function terrainBrief(lv) {
-  const tok = s => {
-    switch (s.t) {
-      case 'pit': return '坑' + s.w + '/' + s.d;
-      case 'water': return '水' + s.w + '/' + s.d;
-      case 'steps': return '阶' + s.n + '×' + s.h;
-      case 'hills': return '丘' + s.amp;
-      case 'slope': return (s.rise >= 0 ? '坡+' : '坡') + s.rise;
-      default: return null;
-    }
-  };
-  const out = [];
-  for (const s of lv.segments) {
-    const t = tok(s);
-    if (!t) continue;
-    const last = out[out.length - 1];
-    if (last && last.t === t) last.n++; else out.push({ t, n: 1 });
-  }
-  const rain = lv.segments.filter(s => s.rain).length;
-  return out.map(o => o.t + (o.n > 1 ? '×' + o.n : '')).join(' ') + (rain ? ' 雨' + rain + '段' : '');
-}
+// 扫矩阵用的常用车（#7）
+const CARS = ['circle/box', 'small/bar', 'circle/bar', 'big/box', 'gear/box', 'star/slab', 'paddle/box', 'paddle/hull', 'hook/box', 'circle/cup', 'circle/bucket', 'big/boat'];
+const SEEDS = [1, 2, 3], SHIFT = 2;
+const ENDLESS_SEEDS = [1, 2, 3, 4, 5], ENDLESS_TO = 400, ENDLESS_MAX = 2500;
 
-// 子进程：验一关，结果以 JSON 打到 stdout
-function verifyOne(id, pool) {
-  const { LEVELS } = require('../js/core/session.js');
-  const { buildTerrain } = require('../js/core/terrain.js');
+// ---------------------------------------------------------------- 子进程：跑一局，打印一行 JSON
+function runJob(j) {
   const { run } = require('./sim.js');
-  const { matrix } = require('./tune.js');
-  const li = LEVELS.findIndex(l => l.id === id);
-  const lv = LEVELS[li];
-  const sol = SOL[id] || { sols: [] };
-  const one = (setup, script) => { const o = run(li, setup, script); return { setup, script, win: o.r.win, time: o.r.time, rain: o.r.rain, stars: o.r.stars, x: o.s.phys.x() }; };
-  const st = lv.start, dk = st.rear + st.body + st.front;
-  const out = {
-    id, name: lv.name, len: buildTerrain(lv).finishX, items: lv.items, brief: terrainBrief(lv),
-    pickups: lv.segments.filter(s => s.pickup).map(s => s.pickup),
-    targetTime: lv.targetTime, targetRain: lv.targetRain, timeLimit: lv.timeLimit,
-    def: one(dk, ''), noItem: matrix(li, pool, ''),
-    sols: sol.sols.map(([a, b]) => one(a, b)),
+  // 无尽模式：按种子生成，开到 until 米就停（看前面这一段过不过得去）
+  const level = j.endless ? require('../js/core/endless.js').makeEndless(j.endless) : j.level;
+  const each = j.until ? s => { if (s.phys.x() >= j.until && s.state === 'play') s.giveUp(); } : undefined;
+  // 无尽：卡住 ENDLESS_STUCK_END 秒结束（和游戏一样）
+  const o = run(level, j.car, j.script || '', { seed: j.seed, shift: j.shift || 0, stuck: j.stuck, each });
+  const r = o.r, s = o.s;
+  return {
+    win: !!r.win, time: +r.time.toFixed(2), stars: r.stars || 0, star3: !!r.star3, x: +s.phys.x().toFixed(1),
+    ev: o.info.events.map(e => e.split('@')[0]), wet: !!s.wet, hit: !!s.hit, ink: +(r.ink || 0).toFixed(2), drops: r.rain || 0,
+    tank: r.tank || 0, resets: s.phys.car.resets, kg: +o.info.maxKg.toFixed(2), ms: +o.info.ms.toFixed(3), steps: o.info.steps, maxP: o.info.maxParticles, log: o.log,
   };
-  if (sol.gen) { out.gen = sol.gen; out.genMat = matrix(li, pool, sol.gen); out.defGen = one(dk, sol.gen); }
-  return out;
 }
 
-function summarize(o) {
-  const f = r => r.win ? r.time.toFixed(0) + 's' + (r.stars === 3 ? '★3' : r.stars === 2 ? '★2' : '') : '失败@' + r.x.toFixed(0);
-  const stat = rows => {
-    const w = rows.filter(r => r.win);
-    const two = w.filter(r => r.time <= o.targetTime).length, three = w.filter(r => r.stars === 3).length;
-    const med = w.length ? w.map(r => r.time).sort((a, b) => a - b)[Math.floor(w.length / 2)].toFixed(0) : '-';
-    return { n: w.length, all: rows.length, two, three, pct: w.length ? Math.round(100 * two / w.length) : 0, med };
-  };
-  const a = stat(o.noItem), g = o.genMat ? stat(o.genMat) : null;
-  const ref = g && g.n > a.n ? g : a;
-  const items = Object.entries(o.items).map(([k, v]) => k + v).join('') || '无';
-  const solStr = o.sols.map(r => r.setup + (r.script ? '+道具' : '') + ' ' + f(r)).join('，');
-  const solWins = new Set(o.sols.filter(r => r.win).map(r => r.setup)).size;
-  return `${o.id} ${o.name} | ${o.len.toFixed(0)}m ${o.brief || ''} | 开局${items} 箱${o.pickups.join('、') || '无'} | 无道具 ${a.n}/${a.all}` +
-    (g ? ` · 通用脚本 ${g.n}/${g.all}` : '') +
-    ` | 默认${o.def.setup} ${f(o.def)}` + (o.defGen ? `（用道具 ${f(o.defGen)}）` : '') +
-    ` | 解法(${solWins}种开局过) ${solStr}` +
-    ` | 两星≤${o.targetTime}s(${ref.pct}%能过的达到) 三星雨≥${o.targetRain}(${ref.three}组) 中位${ref.med}s 限时${o.timeLimit}s`;
+// 检查原因：'ev:bridgeBroke x<45' 这样的串
+function why(spec, r) {
+  const bad = [];
+  for (const c of (spec || '').split(' ').filter(Boolean)) {
+    let ok;
+    if (c.startsWith('!ev:')) ok = !r.ev.includes(c.slice(4));
+    else if (c.startsWith('ev:')) ok = r.ev.includes(c.slice(3));
+    else if (c.startsWith('x<')) ok = r.x < +c.slice(2);
+    else if (c === 'wet') ok = r.wet;
+    else if (c === '!wet') ok = !r.wet;
+    else if (c === 'hit') ok = r.hit;
+    else if (c === 'flip') ok = r.resets > 0;
+    else if (c.startsWith('ink>')) ok = r.ink > +c.slice(4);
+    else if (c.startsWith('drops<')) ok = r.drops < +c.slice(6);
+    else if (c.startsWith('kg>')) ok = r.kg > +c.slice(3);
+    else throw new Error('不认识的检查 ' + c);
+    if (!ok) bad.push(c);
+  }
+  return bad;
+}
+
+function pool(jobs, n, onDone) {
+  return new Promise(resolve => {
+    let next = 0, running = 0, done = 0;
+    const res = new Array(jobs.length);
+    if (!jobs.length) return resolve(res);
+    const launch = () => {
+      while (running < n && next < jobs.length) {
+        const i = next++; running++;
+        let buf = '';
+        const p = spawn(process.execPath, [...process.execArgv, __filename, '--one', JSON.stringify(jobs[i])], { env: process.env });   // execArgv：带上 tsx 的加载器
+        p.stdout.on('data', d => buf += d);
+        p.stderr.on('data', d => process.stderr.write(d));
+        p.on('close', () => {
+          running--; done++;
+          try { res[i] = JSON.parse(buf.slice(buf.lastIndexOf('\n{') + 1)); } catch (e) { res[i] = { err: buf.slice(-300) }; }
+          if (onDone) onDone(done, jobs.length);
+          if (done === jobs.length) resolve(res); else launch();
+        });
+      }
+    };
+    launch();
+  });
+}
+
+const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 255 ? 2 : 1; return s + ' '.repeat(Math.max(0, n - w)); };
+
+async function main() {
+  const args = process.argv.slice(2);
+  const onlyMatrix = args.includes('--matrix'), noMatrix = args.includes('--no-matrix');
+  const ids = args.filter(a => /^\d-\d$/.test(a));
+  const LEVELS = require('../js/core/levels.js');
+  const levels = ids.length ? LEVELS.filter(l => ids.includes(l.id)) : LEVELS;
+  const N = +(process.env.JOBS || Math.max(2, os.cpus().length - 2));
+  const jobs = [];
+  if (!onlyMatrix) for (const lv of levels) {
+    const sol = SOL[lv.id];
+    if (!sol) { console.log(lv.id + ' 没有记解法'); continue; }
+    const variants = SEEDS.map(seed => ({ seed, shift: 0 })).concat(sol.noShift ? [] : [{ seed: 1, shift: SHIFT }]);
+    sol.sols.forEach(([car, script, want], k) => { for (const v of variants) jobs.push({ kind: 'sol', id: lv.id, k, level: lv.id, car, script, want, ...v }); });
+    sol.traps.forEach(([car, script, expect, reason], k) => { for (const v of variants) jobs.push({ kind: 'trap', id: lv.id, k, level: lv.id, car, script, expect, reason, ...v }); });
+  }
+  if (!noMatrix && !ids.length) for (const lv of LEVELS) for (const car of CARS) jobs.push({ kind: 'mx', id: lv.id, level: lv.id, car, script: '', seed: 1, stuck: 25 });
+  // 无尽模式：几个种子，默认的车不用道具开前 ENDLESS_TO 米
+  if (!onlyMatrix && !ids.length) for (const seed of ENDLESS_SEEDS) for (const car of ['circle/box', 'big/box']) jobs.push({ kind: 'endless', id: 'endless', endless: seed, car, seed: 1, until: ENDLESS_MAX, stuck: require('../js/core/endless.js').ENDLESS_STUCK_END });
+  const t0 = Date.now();
+  const res = await pool(jobs, N, (d, n) => { if (process.stdout.isTTY) process.stdout.write('\r' + d + '/' + n); });
+  if (process.stdout.isTTY) process.stdout.write('\r');
+  let fails = 0;
+  const flag = (ok, msg) => { if (!ok) { fails++; return '✗ ' + msg; } return '✓ ' + msg; };
+  const pick = (kind, id, k) => jobs.map((j, i) => [j, res[i]]).filter(([j]) => j.kind === kind && j.id === id && j.k === k).map(([j, r]) => Object.assign({ shift: j.shift, seed: j.seed }, r));
+
+  // ---- 解法和陷阱
+  if (!onlyMatrix) {
+    console.log('\n关卡  解法 / 陷阱（种子 ' + SEEDS.join(',') + (SHIFT ? '，再加 shift +' + SHIFT + ' 米' : '') + '）');
+    for (const lv of levels) {
+      const sol = SOL[lv.id];
+      if (!sol) continue;
+      console.log('\n' + lv.id + ' ' + lv.name + '  —— ' + sol.focus + '   ★★ ≤ ' + lv.targetTime + 's，★★★ ' + (lv.star3 || '?') + '，限时 ' + lv.timeLimit + 's' + (sol.noShift ? '（不做 shift：' + sol.noShift + '）' : ''));
+      let three = false;
+      sol.sols.forEach(([car, script, want], k) => {
+        const rs = pick('sol', lv.id, k);
+        // 解法不许靠翻车：翻了以后自动扶正、再过去的不算干净的解法
+        const ok = rs.every(r => r.win && r.stars >= want && !r.resets);
+        if (ok && want === 3) three = true;
+        console.log('  ' + flag(ok, '解法 ' + pad(car, 15) + pad(script || '不用道具', 32) + ' 期望 ★' + want + '  实际 ★' + rs.map(r => r.err ? '?' : r.stars).join('/') + '  用时 ' + rs.map(r => (r.time || 0).toFixed(1)).join('/') + 's' +
+          '  墨 ' + rs[0].ink + ' 水 ' + rs.map(r => r.drops).join('/') + (rs.some(r => r.log && r.log.some(l => l.includes('没用成'))) ? ' 有道具没用成' : '') +
+          (rs.some(r => r.resets) ? ' 翻车 ' + rs.map(r => r.resets).join('/') : '')));
+      });
+      console.log('  ' + flag(three, '有拿得到 ★★★ 的解法'));
+      sol.traps.forEach(([car, script, expect, reason], k) => {
+        const rs = pick('trap', lv.id, k);
+        const bads = rs.map(r => r.err ? ['出错'] : (expect === 'fail' ? (r.win ? ['过关了'] : []) : (r.win && r.star3 ? ['拿了三星'] : [])).concat(why(reason, r)));
+        const ok = bads.every(b => !b.length);
+        console.log('  ' + flag(ok, '陷阱 ' + pad(car, 15) + pad(script || '不用道具', 20) + ' ' + (expect === 'fail' ? '过不去' : '拿不到三星') + '（' + reason + '）' +
+          '  结果 ' + rs.map(r => (r.win ? '过 ★' + r.stars : '败') + ' x' + r.x).join(' / ') + (ok ? '' : '  不符：' + bads.map(b => b.join(',') || '-').join(' / '))));
+      });
+    }
+  }
+
+  // ---- 矩阵（#7）
+  if (!noMatrix && !ids.length) {
+    const mx = jobs.map((j, i) => [j, res[i]]).filter(([j]) => j.kind === 'mx');
+    const cell = (car, id) => mx.find(([j]) => j.car === car && j.id === id)[1];
+    console.log('\n常用车矩阵（不用道具，种子 1；- 过不去，数字 = 星数）');
+    console.log(pad('', 15) + LEVELS.map(l => pad(l.id, 4)).join('') + ' 过关  三星');
+    const full = [];
+    for (const car of CARS) {
+      const row = LEVELS.map(l => { const r = cell(car, l.id); return r.err ? '?' : r.win ? String(r.stars) : '-'; });
+      const wins = row.filter(c => c !== '-' && c !== '?').length, threes = row.filter(c => c === '3').length;
+      if (threes === LEVELS.length) full.push(car);
+      console.log(pad(car, 15) + row.map(c => pad(c, 4)).join('') + ' ' + pad(wins + '/' + LEVELS.length, 6) + threes);
+    }
+    const passAll = CARS.filter(car => LEVELS.every(l => cell(car, l.id).win));
+    console.log('  ' + flag(!full.length, '没有一辆车每关都三星（通吃）' + (full.length ? '：' + full.join(' ') : '')));
+    console.log('  不用道具每关都过得去的车：' + (passAll.length ? passAll.join(' ') : '没有'));
+    console.log('  每关过得去的车数：' + LEVELS.map(l => l.id + ' ' + mx.filter(([j, r]) => j.id === l.id && r.win).length).join('  '));
+  }
+
+  // ---- 无尽模式
+  if (!onlyMatrix && !ids.length) {
+    console.log('\n无尽模式（种子 ' + ENDLESS_SEEDS.join(',') + '，不用道具，卡住 10 秒结束；要开得过 ' + ENDLESS_TO + ' 米，也要在 ' + ENDLESS_MAX + ' 米以前停下来）');
+    for (const car of ['circle/box', 'big/box']) {
+      const rs = jobs.map((j, i) => [j, res[i]]).filter(([j]) => j.kind === 'endless' && j.car === car).map(([j, r]) => [j.endless, r]);
+      const ok = rs.every(([, r]) => r.x >= ENDLESS_TO && r.x < ENDLESS_MAX);
+      console.log('  ' + flag(ok, pad(car, 14) + rs.map(([sd, r]) => '种子' + sd + ' 停在 ' + r.x + ' 米（' + r.time.toFixed(0) + 's ' + r.ms.toFixed(2) + 'ms P' + r.maxP + '）').join('  ')));
+    }
+  }
+
+  // ---- 每步耗时、粒子（台式机、JIT；手机慢 2～4 倍）
+  if (!onlyMatrix) {
+    console.log('\n每关物理耗时（第一个解法、种子 1；毫秒/步，最多粒子数）');
+    const line = [];
+    for (const lv of levels) {
+      const r = jobs.map((j, i) => [j, res[i]]).find(([j]) => j.kind === 'sol' && j.id === lv.id && j.k === 0 && j.seed === 1 && !j.shift);
+      if (r && !r[1].err) line.push(lv.id + ' ' + r[1].ms.toFixed(2) + 'ms P' + r[1].maxP);
+    }
+    console.log('  ' + line.join('  '));
+  }
+  console.log('\n' + (fails ? fails + ' 项不符' : '全部符合') + '，' + jobs.length + ' 局，' + ((Date.now() - t0) / 1000).toFixed(0) + ' 秒');
+  if (fails) process.exitCode = 1;
 }
 
 if (require.main === module) {
-  const pool = process.env.QUICK ? 'quick' : 'full';
-  if (process.argv[2] === '--one') {
-    process.stdout.write(JSON.stringify(verifyOne(process.argv[3], pool)));
-    return;
-  }
-  const { LEVELS } = require('../js/core/session.js');
-  const ids = process.argv.length > 2 ? process.argv.slice(2) : LEVELS.map(l => l.id);
-  const results = {};
-  let next = 0, running = 0;
-  const N = Math.max(1, os.cpus().length - 2);
-  const t0 = Date.now();
-  const launch = () => {
-    while (running < N && next < ids.length) {
-      const id = ids[next++];
-      running++;
-      let buf = '';
-      const p = spawn(process.execPath, [...process.execArgv, __filename, '--one', id], { env: process.env });   // execArgv：带上 tsx 的加载器，子进程才能 require TS
-      p.stdout.on('data', d => { buf += d; });
-      p.stderr.on('data', d => process.stderr.write(d));
-      p.on('close', () => {
-        running--;
-        try { results[id] = JSON.parse(buf); process.stderr.write(`${id} 完成 ${((Date.now() - t0) / 1000).toFixed(0)}s\n`); }
-        catch (e) { results[id] = null; process.stderr.write(`${id} 出错\n`); }
-        if (next < ids.length) launch();
-        else if (running === 0) done();
-      });
-    }
-  };
-  const done = () => {
-    for (const id of ids) console.log(results[id] ? summarize(results[id]) : id + ' 出错');
-    if (process.env.OUT) require('fs').writeFileSync(process.env.OUT, JSON.stringify(results));
-  };
-  launch();
+  if (process.argv[2] === '--one') process.stdout.write('\n' + JSON.stringify(runJob(JSON.parse(process.argv[3]))));
+  else main().catch(e => { console.error(e.stack || e); process.exit(1); });
 }
-module.exports = { SOL, verifyOne, summarize, terrainBrief };
+
+module.exports = { SOL, CARS, runJob, why };

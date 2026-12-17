@@ -1,6 +1,7 @@
 // 性能测试。iOS 小游戏没有 JIT，用 node 的 --jitless 模拟：
 //   npx tsx --jitless tools/bench.js              全部
-//   npx tsx --jitless tools/bench.js physics      物理每帧（几关取平均，分开引擎 world.Step（含粒子水、雨）和我们自己的每步逻辑）
+//   npx tsx --jitless tools/bench.js physics      物理每帧：每关用 verify.js 记下的第一个解法开到终点，分开引擎 world.Step（含粒子水、雨）和我们自己的每步逻辑
+//   npx tsx --jitless tools/bench.js physics 2-5  只测这几关
 //   npx tsx --jitless tools/bench.js recog        识别一次（中档模拟笔迹）
 //   npx tsx --jitless tools/bench.js prepare      识别器启动预处理（全部字）
 //   npx tsx --jitless tools/bench.js shape        buildShape 首次构建一个字（车身、轮子）
@@ -13,38 +14,38 @@ const now = () => Number(process.hrtime.bigint()) / 1e6;
 const jit = !process.execArgv.includes('--jitless');
 const f2 = v => v.toFixed(v < 1 ? 3 : v < 10 ? 2 : 1);
 
-function benchPhysics() {
-  const { createSession, LEVELS } = require('../js/core/session.js');
-  const { buildShape } = require('../js/core/shape.js');
-  const setups = [null, { rear: '口', body: '回', front: '口' }, { rear: '田', body: '山', front: '田' }];
-  for (const st of setups) if (st) for (const r of ['rear', 'body', 'front']) buildShape(st[r], r === 'body' ? 'body' : 'wheel');
-  buildShape('十', 'wheel'); buildShape('一', 'body');
-  const FR = jit ? 3600 : 1200;
+function benchPhysics(only) {
+  const { LEVELS } = require('../js/core/session.js');
+  const { run } = require('./sim.js');
+  const { SOL } = require('./verify.js');
   let tot = 0, tStep = 0, tPhys = 0, frames = 0, worst = 0, maxP = 0;
   const per = [];
-  for (let li = 0; li < LEVELS.length; li++) {
-    for (const st of setups) {
-      Math.random = mulberry32(3);   // 粒子系统内部排序用 Math.random
-      const s = createSession(li, st, { seed: 3 });
-      const w = s.phys.world, ws = w.Step.bind(w), ps = s.phys.step;
-      w.Step = (...a) => { const t = now(); ws(...a); tStep += now() - t; };
-      s.phys.step = dt => { const t = now(); ps(dt); tPhys += now() - t; };
-      let lt = 0, lf = 0;
-      for (let f = 0; f < FR && s.state === 'play'; f++) {
-        const x = s.phys.x();
-        const t = now();
-        s.update(1 / 60, { x0: x - 4, x1: x + 9, top: s.terrain.groundY(x) + 8 });
+  for (const lv of LEVELS) {
+    if (only.length && !only.includes(lv.id)) continue;
+    const sol = SOL[lv.id] ? SOL[lv.id].sols[0] : [lv.start.rear + '/' + lv.start.body + '/' + lv.start.front, ''];
+    let lt = 0, lf = 0, lw = 0, lp = 0, s0 = 0, p0 = 0, t = 0, hooked = null;
+    // 用 each 钩子量：每步前后的时间差就是 s.update 一步（sim.js 在 each 之前调 update）
+    run(lv.id, sol[0], sol[1], {
+      seed: 3, each: s => {
+        if (hooked !== s) {
+          hooked = s;
+          const w = s.phys.world, ws = w.Step.bind(w), ps = s.phys.step;
+          w.Step = (...a) => { const t0 = now(); ws(...a); s0 += now() - t0; };
+          s.phys.step = dt => { const t0 = now(); ps(dt); p0 += now() - t0; };
+          t = now(); return;
+        }
         const d = now() - t;
-        lt += d; lf++; if (d > worst) worst = d;
-        maxP = Math.max(maxP, s.phys.ps.GetParticleCount());
-      }
-      tot += lt; frames += lf;
-      per.push(LEVELS[li].name + (st ? st.rear + st.body + st.front : '默认') + ' ' + f2(lt / lf));
-    }
+        lt += d; lf++; if (d > lw) lw = d;
+        lp = Math.max(lp, s.phys.ps.GetParticleCount());
+        t = now();
+      },
+    });
+    tot += lt; frames += lf; tStep += s0; tPhys += p0; worst = Math.max(worst, lw); maxP = Math.max(maxP, lp);
+    per.push(lv.id + ' ' + f2(lt / lf) + 'ms（最慢 ' + f2(lw) + '，粒子 ' + lp + '）');
   }
   console.log('物理每帧', f2(tot / frames) + 'ms', '（引擎 world.Step', f2(tStep / frames) + 'ms，其余每步逻辑', f2((tPhys - tStep) / frames) + 'ms）',
     '最慢一帧', f2(worst) + 'ms', '共', frames, '帧，粒子最多', maxP);
-  console.log('  各局', per.join(' | '));
+  for (const p of per) console.log('  ' + p);
 }
 
 function benchPrepare() {
@@ -108,7 +109,7 @@ function benchDraw() {
 if (require.main === module) {
   const what = process.argv[2] || 'all';
   console.log(jit ? '有 JIT' : '无 JIT（--jitless）', 'node', process.version);
-  if (what === 'all' || what === 'physics') benchPhysics();
+  if (what === 'all' || what === 'physics') benchPhysics(process.argv.slice(3));
   if (what === 'all' || what === 'shape') benchShape();
   let rec = null;
   if (what === 'all' || what === 'prepare') rec = benchPrepare();

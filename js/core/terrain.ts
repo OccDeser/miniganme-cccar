@@ -13,7 +13,8 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
 
   for (const s of def.segments) {
     const fx0 = x;
-    const type: Exclude<FeatureType, 'finish'> = s.t === 'slope' ? (s.rise >= 0 ? 'up' : 'down') : s.t;   // 坡按升降分成上坡、下坡
+    const type: Exclude<FeatureType, 'finish'> = s.t === 'slope' ? (s.rise >= 0 ? 'up' : 'down') : s.t === 'well' ? 'pit' : s.t;   // 坡按升降分成上坡、下坡；井画成坑
+    let label = LABEL[type];
     switch (s.t) {
       case 'flat': add(x + s.len, y); break;
       case 'slope': {
@@ -36,13 +37,21 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
         break;
       }
       case 'steps': {
-        for (let i = 0; i < s.n; i++) { add(x + 0.05, y + s.h); add(x + s.w, y); }
+        // 每级正好宽 w（台阶面从这级的起点量）：关卡、无尽模式按 n × w 算机关的位置
+        for (let i = 0; i < s.n; i++) { const sx = x; add(sx + 0.05, y + s.h); add(sx + s.w, y); }
         break;
       }
       case 'pit': {
         const wall = s.wall == null ? 0.25 : s.wall;
         const ox = x, oy = y;
         add(ox + wall, oy - s.d); add(ox + s.w - wall, oy - s.d); add(ox + s.w, oy);
+        break;
+      }
+      case 'well': {
+        // 竖直的井壁（差 1 厘米，免得折线有两个点 x 一样）
+        const ox = x, oy = y;
+        add(ox + 0.01, oy - s.d); add(ox + s.w - 0.01, oy - s.d); add(ox + s.w, oy);
+        label = '井';
         break;
       }
       case 'water': {
@@ -55,9 +64,13 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
         // 有了水道，水能从车底下流过去
         const g = C.GRATE_GAP, drop = g * Math.hypot(sl, 1) / sl;            // 岸坡上垂直方向要让出的高度
         const bx = Math.min(ox + s.w / 2 - 0.5, ox + (s.d + g - drop) * sl);  // 池壳的坡脚
-        add(ox, oy - drop); add(bx, oy - s.d - g); add(ox + s.w - (bx - ox), oy - s.d - g); add(ox + s.w, oy - drop); add(ox + s.w, oy);
-        // 格栅：沿 岸顶 → 坡脚 → 池底 → 坡脚 → 岸顶 每隔一段放一根短横条
-        const path: Pt[] = [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w, oy]];
+        // 码头：出口是一堵竖墙，墙头比水面高 dock 米。只有浮在水面上的车爬得上去，沉在池底的车被墙挡住
+        const dock = s.dock, top = dock != null ? level + dock : oy;
+        if (dock != null) { add(ox, oy - drop); add(bx, oy - s.d - g); add(ox + s.w - 0.01, oy - s.d - g); add(ox + s.w, top); label = '码头'; }
+        else { add(ox, oy - drop); add(bx, oy - s.d - g); add(ox + s.w - (bx - ox), oy - s.d - g); add(ox + s.w, oy - drop); add(ox + s.w, oy); }
+        // 格栅：沿 岸顶 → 坡脚 → 池底 → 坡脚 → 岸顶 每隔一段放一根短横条（码头那边池底一直铺到墙根）
+        const path: Pt[] = dock != null ? [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - 0.3, oy - s.d], [ox + s.w - 0.25, oy - s.d]]
+          : [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w, oy]];
         const grate: [number, number, number, number][] = [];
         const lens = [0, 1, 2].map(i => Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]));
         const at = (t: number): Pt => { for (let i = 0; i < 3; i++) { if (t <= lens[i] || i === 2) { const u = Math.min(1, t / lens[i]); return [path[i][0] + (path[i + 1][0] - path[i][0]) * u, path[i][1] + (path[i + 1][1] - path[i][1]) * u]; } t -= lens[i]; } return path[3]; };
@@ -65,14 +78,16 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
         const n = Math.max(1, Math.round((total - C.GRATE_BAR) / pitch)), step = (total - C.GRATE_BAR) / n;   // 两头各一根，正好压在岸顶
         for (let i = 0; i <= n; i++) { const a = at(i * step), b = at(i * step + C.GRATE_BAR); grate.push([a[0], a[1], b[0], b[1]]); }
         // 水面多边形（格栅以上，画面、镜头用）和灌水用的池壳多边形（含水道）
-        const poly: Pt[] = [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w - 0.15 * sl, level]];
-        const shell: Pt[] = [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [ox + s.w - (bx - ox), oy - s.d - g], [ox + s.w, oy - drop], [ox + s.w, level]];
+        const poly: Pt[] = dock != null ? [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w, oy - s.d], [ox + s.w, level]]
+          : [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w - 0.15 * sl, level]];
+        const shell: Pt[] = dock != null ? [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [ox + s.w, oy - s.d - g], [ox + s.w, level]]
+          : [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [ox + s.w - (bx - ox), oy - s.d - g], [ox + s.w, oy - drop], [ox + s.w, level]];
         pools.push({ x0: ox, x1: ox + s.w, level, bottom: oy - s.d, poly, shell, grate });
         break;
       }
       default: throw new Error('未知地形 ' + (s as { t: string }).t);
     }
-    features.push({ x0: fx0, x1: x, type, label: LABEL[type] });
+    features.push({ x0: fx0, x1: x, type, label });
     if (s.rain) rains.push({ x0: fx0, x1: x });
     // 道具箱放在这段地形的中间，悬在地面（或水面）上方（y 在下面地面算好以后再填）
     if (s.pickup) {
