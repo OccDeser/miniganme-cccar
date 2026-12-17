@@ -2,12 +2,11 @@
 const pl = require('../libs/planck.min.js');
 const C = require('./config.js');
 const { SKILLS } = require('./skills.js');
-const { buildShape } = require('./shape.js');
+const { partShape } = require('./shape.js');
 const water = require('./water.js');
 
 const V = pl.Vec2;
 const GROW_STEPS = [0.35, 0.5, 0.65, 0.8, 1];
-const CAR_MASS = C.BODY_MASS + C.WHEEL_MASS * 2;
 
 function wrapAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -32,6 +31,9 @@ function createPhysics(terrain, start) {
     submerged: 0,       // 本帧泡在水里的格子数
   };
   const parts = () => [car.body, car.front, car.rear];
+  // 整车质量（不含槽里的水）
+  const carMass = () => car.body.shape.mass + car.front.shape.mass + car.rear.shape.mass;
+  const wheelReach = () => Math.max(car.front.shape.reach * car.front.mul, car.rear.shape.reach * car.rear.mul);
   const isWheelBody = b => (car.front && b === car.front.body) || (car.rear && b === car.rear.body);
   const effectIs = k => car.effect && car.effect.kind === k;
 
@@ -60,7 +62,7 @@ function createPhysics(terrain, start) {
     for (let f = b.getFixtureList(); f;) { const n = f.getNext(); b.destroyFixture(f); f = n; }
   }
 
-  // 按缩放比例 s 给刚体装上字形碰撞体，总质量固定
+  // 按缩放比例 s 给刚体装上碰撞体。质量 = 零件的墨量 × 墨的密度（缩放时不变）
   function fitFixtures(part, s) {
     const b = part.body, sh = part.shape, th = sh.th * s;
     const boxes = sh.segs.map(g => {
@@ -68,7 +70,7 @@ function createPhysics(terrain, start) {
       return { hx: len / 2 + th * 0.9, cx: (g[0] + g[2]) / 2 * s, cy: (g[1] + g[3]) / 2 * s, a: Math.atan2(g[3] - g[1], g[2] - g[0]) };
     });
     const area = boxes.reduce((t, x) => t + x.hx * 2 * th * 2, 0) || 1;
-    const mass = part.role === 'body' ? C.BODY_MASS : C.WHEEL_MASS;
+    const mass = sh.mass;
     clearFixtures(b);
     for (const x of boxes) {
       b.createFixture(pl.Box(x.hx, th, V(x.cx, x.cy), x.a), {
@@ -119,8 +121,8 @@ function createPhysics(terrain, start) {
 
   // 初始造车
   {
-    const bs = buildShape(start.body, 'body'), fs = buildShape(start.front, 'wheel'), rs = buildShape(start.rear, 'wheel');
-    const x = 3, wy = terrain.groundY(x) + C.WHEEL_RADIUS + 0.15;
+    const bs = partShape(start.body, 'body'), fs = partShape(start.front, 'wheel'), rs = partShape(start.rear, 'wheel');
+    const x = 3, wy = terrain.groundY(x) + Math.max(fs.reach, rs.reach) + 0.15;
     const axleY = bs.axleY;
     car.body = newPart('body', bs, V(x, wy - axleY), 0);
     car.front = newPart('wheel', fs, V(x + C.AXLE_X, wy), 0);
@@ -155,10 +157,10 @@ function createPhysics(terrain, start) {
     makeJoint(car.rear, -1);
   }
 
-  // 换部位：role 为 front / rear / body。道具生效时不能换
-  function setPart(role, ch) {
+  // 换部位：role 为 front / rear / body，spec 是字或一笔画 { pts }。道具生效时不能换
+  function setPart(role, spec) {
     if (car.effect) return false;
-    const shape = buildShape(ch, role === 'body' ? 'body' : 'wheel');
+    const shape = partShape(spec, role === 'body' ? 'body' : 'wheel');
     if (!shape) return false;
     if (role === 'body') setBody(shape); else setWheel(role, shape);
     return true;
@@ -180,7 +182,7 @@ function createPhysics(terrain, start) {
     const x = car.body.body.getPosition().x;
     let gy = -1e9;
     for (let dx = -2; dx <= 2; dx += 0.25) gy = Math.max(gy, terrain.groundY(x + dx));
-    placeCar(x, gy + C.WHEEL_RADIUS * car.front.mul + 0.4);
+    placeCar(x, gy + wheelReach() + 0.4);
     car.flipTime = 0;
     car.resets++;
   }
@@ -191,7 +193,7 @@ function createPhysics(terrain, start) {
     const wf = car.front.body.getPosition(), wr = car.rear.body.getPosition();
     const mx = (wf.x + wr.x) / 2, my = (wf.y + wr.y) / 2;
     // 车轮落在球的内壁上，车身朝上
-    const wr0 = C.WHEEL_RADIUS * Math.max(car.front.mul, car.rear.mul);
+    const wr0 = wheelReach();
     const yw = -Math.sqrt(Math.max(0.1, (R - wr0 - 0.1) ** 2 - C.AXLE_X * C.AXLE_X));
     // 球心：刚好压在地面上的最低位置；车在空中时就地套上
     let cy = -1e9;
@@ -225,7 +227,7 @@ function createPhysics(terrain, start) {
     if (d <= -R) return;
     const A = R * R * Math.acos(-d / R) + d * Math.sqrt(Math.max(0, R * R - d * d));
     const frac = A / (Math.PI * R * R), v = b.getLinearVelocity();
-    const M = CAR_MASS + C.BALL_MASS;
+    const M = carMass() + C.BALL_MASS;
     const fy = C.BALL_BUOY * 10 * A - v.y * 6 * M * frac;
     const fx = clamp((C.BALL_SPEED * 0.8 - v.x) * 8, -C.BALL_WATER_PUSH, C.BALL_WATER_PUSH) * Math.min(1, frac * 4);
     b.applyForceToCenter(V(fx, fy), true);
@@ -268,19 +270,19 @@ function createPhysics(terrain, start) {
         const pool = terrain.poolAt(p.x + dx);
         gy = Math.max(gy, terrain.groundY(p.x + dx), pool ? pool.level : -1e9);
       }
-      const fy = CAR_MASS * clamp(6 * (gy + C.FLY_HEIGHT - p.y) - 4 * v.y, -25, 25);
-      const fx = CAR_MASS * clamp(3 * (C.FLY_SPEED - v.x), -10, 10);
+      const fy = carMass() * clamp(6 * (gy + C.FLY_HEIGHT - p.y) - 4 * v.y, -25, 25);
+      const fx = carMass() * clamp(3 * (C.FLY_SPEED - v.x), -10, 10);
       b.applyForceToCenter(V(fx, fy), true);
       level(40, 8);
     } else if (kind === 'dash') {
-      if (v.x < C.DASH_MAX) b.applyForceToCenter(V(CAR_MASS * C.DASH_ACCEL, 0), true);
+      if (v.x < C.DASH_MAX) b.applyForceToCenter(V(carMass() * C.DASH_ACCEL, 0), true);
     } else if (kind === 'steady') {
-      b.applyForceToCenter(V(0, -CAR_MASS * 10 * C.STEADY_DOWN), true);
+      b.applyForceToCenter(V(0, -carMass() * 10 * C.STEADY_DOWN), true);
       const a = wrapAngle(b.getAngle());
       if (Math.abs(a) > 0.25) b.applyTorque(-(a - Math.sign(a) * 0.25) * C.TILT_ASSIST_GAIN * 2 - b.getAngularVelocity() * C.TILT_ASSIST_DAMP, true);
     } else if (kind === 'float') {
       if (car.submerged > 0) {
-        const push = CAR_MASS * C.FLOAT_ACCEL * Math.max(0, 1 - v.x / C.FLOAT_SPEED);
+        const push = carMass() * C.FLOAT_ACCEL * Math.max(0, 1 - v.x / C.FLOAT_SPEED);
         b.applyForceToCenter(V(push, 0), true);
         level(30, 6);
       }
@@ -362,9 +364,10 @@ function createPhysics(terrain, start) {
     }
     const bb = car.body.body;
     const a = wrapAngle(bb.getAngle());
-    // 防翻车
+    // 防翻车（力矩按整车质量比例给，重的车不至于扶不动）
     if (Math.abs(a) > C.TILT_ASSIST_FROM) {
-      bb.applyTorque(-(a - Math.sign(a) * C.TILT_ASSIST_FROM) * C.TILT_ASSIST_GAIN - bb.getAngularVelocity() * C.TILT_ASSIST_DAMP, true);
+      const mk = carMass() / C.REF_CAR_MASS;
+      bb.applyTorque((-(a - Math.sign(a) * C.TILT_ASSIST_FROM) * C.TILT_ASSIST_GAIN - bb.getAngularVelocity() * C.TILT_ASSIST_DAMP) * mk, true);
     }
     car.submerged = waterOnPart(car.body) + waterOnPart(car.front) + waterOnPart(car.rear);
     car.inMud = false;
@@ -385,7 +388,7 @@ function createPhysics(terrain, start) {
   }
 
   return {
-    world, car, setPart, step, resetCar, useEffect, endEffect,
+    world, car, setPart, step, resetCar, useEffect, endEffect, carMass,
     x: () => car.body.body.getPosition().x,
     angle: () => wrapAngle(car.body.body.getAngle()),
     // 车身凹槽现在的容量（面积）
