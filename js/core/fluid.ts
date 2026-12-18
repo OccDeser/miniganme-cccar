@@ -68,7 +68,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   const iterations = world.CalculateReasonableParticleIterations(C.PHYSICS_DT);
 
   // ---- 水池 ----
-  const pools = terrain.pools.map(pool => ({ pool, live: false }));
+  const pools = terrain.pools.map(pool => ({ pool, live: false, age: 0 }));   // age：灌上水以后过了几秒
 
   // 灌满一个池子：池壳多边形（含格栅下的水道）三面往里缩一点（贴着壁建粒子，开头的压力会把水面炸起来），
   // 水面那条边不缩；格栅横条里面的粒子删掉
@@ -183,7 +183,8 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   function before(dt: number, x: number, view: View, holder: Holder | null) {
     for (const o of pools) {
       const near = x > o.pool.x0 - C.POOL_AHEAD && x < o.pool.x1 + C.POOL_PAST;
-      if (near && !o.live) { fill(o.pool); o.live = true; }
+      if (o.live) o.age += dt;
+      if (near && !o.live) { fill(o.pool); o.live = true; o.age = 0; }
       else if (!near && o.live && (x > o.pool.x1 + C.POOL_PAST || x < o.pool.x0 - C.POOL_AHEAD - 6)) { drain(o.pool, holder); o.live = false; }
     }
     rain(dt, view);
@@ -258,9 +259,11 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
 
   // 某个池子现在活着吗（建了水）
   const liveAt = (x: number) => pools.some(o => o.live && x > o.pool.x0 && x < o.pool.x1);
+  // x 处的池子灌上水几秒了（没灌是 -1）。刚灌的水挤得紧，头一秒往上涌（几米每秒）
+  const ageAt = (x: number) => { const o = pools.find(q => q.live && x > q.pool.x0 && x < q.pool.x1); return o ? o.age : -1; };
 
   return {
-    ps, iterations, before, after, classify, feed, pour, grab, place, clearInBody, clearInside, clearCircle, liveAt, kindAt,
+    ps, iterations, before, after, classify, feed, pour, grab, place, clearInBody, clearInside, clearCircle, liveAt, ageAt, kindAt,
     held: () => held,          // 车身凹槽里的粒子数（每 CLASSIFY_EVERY 步更新）
     leaked: () => leaked,      // 漏进封闭气舱的粒子数（应该是 0，测试用）
     count: () => ps.GetParticleCount(),

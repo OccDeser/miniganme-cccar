@@ -12,6 +12,19 @@ const { mulberry32 } = require('../js/core/rng.js');
 
 const GADGETS = ['fly', 'dash', 'jump', 'float', 'steady', 'grow'];
 
+// 调关卡时不改 levels.ts 也能试：LEVEL_PATCH='{"2-2":{"segments":{"1":{"shelf":2}},"props":{"0":{"sink":0.3}},"targetTime":45}}'
+// segments、props 按下标合并到那一段、那个机关上，别的字段直接覆盖（verify 的子进程也读这个环境变量）
+if (process.env.LEVEL_PATCH) {
+  const patch = JSON.parse(process.env.LEVEL_PATCH);
+  for (const id in patch) {
+    const lv = LEVELS.find(l => l.id === id);
+    for (const k in patch[id]) {
+      if (k === 'segments' || k === 'props') for (const i in patch[id][k]) Object.assign(lv[k][+i], patch[id][k][i]);
+      else lv[k] = patch[id][k];
+    }
+  }
+}
+
 // 'paddle/box/paddle' → { rear, body, front }；'paddle/box' → 前后轮一样
 function parseSetup(str) {
   if (!str) return null;

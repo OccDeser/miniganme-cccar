@@ -55,33 +55,41 @@ export function buildTerrain(def: Pick<Level, 'segments'>): Terrain {
         break;
       }
       case 'water': {
-        // slope：河岸每深 1 米横向走多少米，越小岸越陡，沉底的车越难爬上来
-        const sl = s.slope == null ? 2.8 : s.slope;
-        const bank = s.d * sl, ox = x, oy = y;
+        // slope：河岸每深 1 米横向走多少米，越小岸越陡，沉底的车越难爬上来；exit：出口那边的岸（默认和 slope 一样）。
+        // shelf：出口岸分两段——池底往上先按 steep（默认 slope）陡着上去，到离岸顶 shelf 米的地方再按 exit 缓着上岸（默认整段都按 exit）。
+        // 沉在池底的车先得爬陡的那段（水里车轻，抓不住地，爬不上去）；浮在水面的车轮子够不着陡的那段，直接搭上缓的那段（不会翘头翻过去）
+        const sl = s.slope == null ? 2.8 : s.slope, sl2 = s.exit == null ? sl : s.exit;
+        const sh = s.shelf == null ? s.d : Math.min(s.d, s.shelf), st = s.steep == null ? sl : s.steep;
+        const bank = s.d * sl, bank2 = (s.d - sh) * st + sh * sl2, ox = x, oy = y;
         const level = oy - 0.15;
         // 车开的是一层格栅（岸坡 + 池底），格栅底下还有 GRATE_GAP 米高的水道，真正的池壳在水道下面。
         // 二维里车轮压在实心池底上会把水封住：车前的水被推成一堵墙（像活塞），轮子底下也没有往上的水压（被“吸”在池底）。
         // 有了水道，水能从车底下流过去
-        const g = C.GRATE_GAP, drop = g * Math.hypot(sl, 1) / sl;            // 岸坡上垂直方向要让出的高度
-        const bx = Math.min(ox + s.w / 2 - 0.5, ox + (s.d + g - drop) * sl);  // 池壳的坡脚
+        const g = C.GRATE_GAP, drop = g * Math.hypot(sl, 1) / sl, drop2 = g * Math.hypot(sl2, 1) / sl2, dropS = g * Math.hypot(st, 1) / Math.max(st, 0.05);   // 岸坡上垂直方向要让出的高度
+        const bx = Math.min(ox + s.w / 2 - 0.5, ox + (s.d + g - drop) * sl);         // 池壳的坡脚
+        // 出口那边的坡脚：两岸一样就对称（分两段的出口岸，池壳在转折处也跟着折一下）
+        const bx2 = sl2 === sl && sh === s.d ? ox + s.w - (bx - ox)
+          : Math.max(bx + 0.5, sh === s.d ? ox + s.w - (s.d + g - drop2) * sl2 : ox + s.w - bank2 + (dropS - g) * st);
         // 码头：出口是一堵竖墙，墙头比水面高 dock 米。只有浮在水面上的车爬得上去，沉在池底的车被墙挡住
         const dock = s.dock, top = dock != null ? level + dock : oy;
         if (dock != null) { add(ox, oy - drop); add(bx, oy - s.d - g); add(ox + s.w - 0.01, oy - s.d - g); add(ox + s.w, top); label = '码头'; }
-        else { add(ox, oy - drop); add(bx, oy - s.d - g); add(ox + s.w - (bx - ox), oy - s.d - g); add(ox + s.w, oy - drop); add(ox + s.w, oy); }
-        // 格栅：沿 岸顶 → 坡脚 → 池底 → 坡脚 → 岸顶 每隔一段放一根短横条（码头那边池底一直铺到墙根）
+        else { add(ox, oy - drop); add(bx, oy - s.d - g); add(bx2, oy - s.d - g); add(ox + s.w, oy - drop2); add(ox + s.w, oy); }
+        // 格栅：沿 岸顶 → 坡脚 → 池底 → 坡脚（→ 转折）→ 岸顶 每隔一段放一根短横条（码头那边池底一直铺到墙根）
+        const exitPath: Pt[] = sh < s.d ? [[ox + s.w - sh * sl2, oy - sh], [ox + s.w, oy]] : [[ox + s.w, oy]];
         const path: Pt[] = dock != null ? [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - 0.3, oy - s.d], [ox + s.w - 0.25, oy - s.d]]
-          : [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w, oy]];
+          : [[ox, oy], [ox + bank, oy - s.d], [ox + s.w - bank2, oy - s.d], ...exitPath];
         const grate: [number, number, number, number][] = [];
-        const lens = [0, 1, 2].map(i => Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]));
-        const at = (t: number): Pt => { for (let i = 0; i < 3; i++) { if (t <= lens[i] || i === 2) { const u = Math.min(1, t / lens[i]); return [path[i][0] + (path[i + 1][0] - path[i][0]) * u, path[i][1] + (path[i + 1][1] - path[i][1]) * u]; } t -= lens[i]; } return path[3]; };
-        const total = lens[0] + lens[1] + lens[2], pitch = C.GRATE_BAR + C.GRATE_SLOT;
+        const last = path.length - 2;
+        const lens = path.slice(0, -1).map((p, i) => Math.hypot(path[i + 1][0] - p[0], path[i + 1][1] - p[1]));
+        const at = (t: number): Pt => { for (let i = 0; i <= last; i++) { if (t <= lens[i] || i === last) { const u = Math.min(1, t / lens[i]); return [path[i][0] + (path[i + 1][0] - path[i][0]) * u, path[i][1] + (path[i + 1][1] - path[i][1]) * u]; } t -= lens[i]; } return path[last + 1]; };
+        const total = lens.reduce((a, b) => a + b, 0), pitch = C.GRATE_BAR + C.GRATE_SLOT;
         const n = Math.max(1, Math.round((total - C.GRATE_BAR) / pitch)), step = (total - C.GRATE_BAR) / n;   // 两头各一根，正好压在岸顶
         for (let i = 0; i <= n; i++) { const a = at(i * step), b = at(i * step + C.GRATE_BAR); grate.push([a[0], a[1], b[0], b[1]]); }
         // 水面多边形（格栅以上，画面、镜头用）和灌水用的池壳多边形（含水道）
         const poly: Pt[] = dock != null ? [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w, oy - s.d], [ox + s.w, level]]
-          : [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w - bank, oy - s.d], [ox + s.w - 0.15 * sl, level]];
+          : [[ox + 0.15 * sl, level], [ox + bank, oy - s.d], [ox + s.w - bank2, oy - s.d], ...(sh < s.d ? [exitPath[0]] : []), [ox + s.w - 0.15 * sl2, level]];
         const shell: Pt[] = dock != null ? [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [ox + s.w, oy - s.d - g], [ox + s.w, level]]
-          : [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [ox + s.w - (bx - ox), oy - s.d - g], [ox + s.w, oy - drop], [ox + s.w, level]];
+          : [[ox, level], [ox, oy - drop], [bx, oy - s.d - g], [bx2, oy - s.d - g], ...(sh < s.d ? [[exitPath[0][0], exitPath[0][1] - Math.max(dropS, drop2)] as Pt] : []), [ox + s.w, oy - drop2], [ox + s.w, level]];
         pools.push({ x0: ox, x1: ox + s.w, level, bottom: oy - s.d, poly, shell, grate });
         break;
       }

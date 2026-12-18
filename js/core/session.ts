@@ -2,6 +2,8 @@
 // 雨和水都是物理引擎里的粒子（physics.ts、fluid.ts）；“接到的雨” = 终点时车身凹槽里的水粒子数。
 // 评星：★ 到终点；★★ 用时 ≤ targetTime；★★★ 关卡的附加要求 star3Rule（见 types.ts 的 Star3Rule），和前两颗互不相干。
 // 不依赖画面和平台，可以在 node 里直接跑。
+import { b2BodyType } from '@box2d/core';
+import type { b2Body } from '@box2d/core';
 import C = require('./config');
 import LEVELS = require('./levels');
 import { skillOf } from './skills';
@@ -60,12 +62,27 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
       phys.liquid.alwaysRain(q0.x - bw / 2 - 0.4, q0.x + bw / 2 + 0.4);
     }
   }
-  // 池子灌上水以后再建池子里的机关
+  // 池子灌上水以后再建池子里的机关。刚灌的水挤得紧，头一秒往上涌（几米每秒），很轻的浮桥会被整个掀到两米高、落下来摆成什么样每局都不一样。
+  // 所以机关跟着池子一起建（画面上一直在），但先是静止的，等池子灌上水 FLOAT_SETTLE 秒、水平静了再放开
+  const FLOAT_SETTLE = 1.0;
+  const held: { x: number; bodies: b2Body[] }[] = [];
   function wakeProps() {
     for (const [pool, list] of later) {
-      if (!phys.liquid.liveAt((pool.x0 + pool.x1) / 2)) continue;
-      hosts.push(createProps(phys.world, phys.ps, list, phys.ground));
+      const mid = (pool.x0 + pool.x1) / 2;
+      if (!phys.liquid.liveAt(mid)) continue;
+      const h = createProps(phys.world, phys.ps, list, phys.ground);
+      hosts.push(h);
       later.delete(pool);
+      const bodies = ([] as b2Body[]).concat(...h.list.map(p => p.bodies)).filter(b => b.GetType() === b2BodyType.b2_dynamicBody);
+      for (const b of bodies) b.SetType(b2BodyType.b2_staticBody);
+      held.push({ x: mid, bodies });
+    }
+  }
+  function release() {
+    for (let i = held.length - 1; i >= 0; i--) {
+      if (phys.liquid.ageAt(held[i].x) < FLOAT_SETTLE) continue;
+      for (const b of held[i].bodies) b.SetType(b2BodyType.b2_dynamicBody);
+      held.splice(i, 1);
     }
   }
   wakeProps();
@@ -187,6 +204,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
       s.time += C.PHYSICS_DT;
       phys.step(C.PHYSICS_DT);
       if (later.size) wakeProps();
+      if (held.length) release();
     }
     // 机关的事（闸门开了、桥断了、水箱满了……）转给画面层
     for (const pe of phys.propEvents()) s.events.push({ type: 'prop', prop: pe });

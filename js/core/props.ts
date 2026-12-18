@@ -25,7 +25,8 @@
 //                thick 浮箱高（0.3，越厚载重越大）；density（0.25）；play 节间转角余量（0.35）。两头用松的缆拴在岸上的系缆桩，整串浮在水上。
 //                事件 pontoonSink：哪一节桥面上漫了水（够铺半层水滴）持续 0.3 秒
 //   boom         x 中心；y 浮木中心离地（默认自动：x 附近的水面）；len（2.4）；thick（0.5）；skirt 网裙深（0.9）；fence 浮木上的网栏高（1.0）；density（0.3）；
-//                spread 系缆的锚离浮木端头多远（1.0）
+//                spread 画面上系缆的锚离浮木端头多远（1.0）；sink 浮木最多沉到建的时候的水面下几米（0.2）、lift 最多浮起几米（0.1）：
+//                浮木套在两根桩上（滑动关节），只能在这一段里上下浮动，车顶不歪、压不下去，网下面留多高是定的
 //   dock         x 码头的竖墙；y 墙顶相对墙后地面（0）；w 宽（2.5）；face 'left'（水在左边）| 'right'
 //   springpad    x 中心；y 板面离地（0，扣着的时候）；w（4.4）；stroke 行程（0.6）；energy 弹簧放出的能量（300 焦：3 千克的车以 4.8 米/秒开上去飞过 6 米的坑，5 千克以上掉坑）；
 //                rearm 弹完几秒后马达把板拉回去扣上（2.5）。扳机：0.15 秒内有两个物体（车的两个轮子）压过板，或者一个物体压满 0.8 秒
@@ -79,7 +80,7 @@ export interface SeesawDef extends Base { type: 'seesaw'; len?: number; thick?: 
 export interface WeighbridgeDef extends Base { type: 'weighbridge'; w?: number; travel?: number; need?: number; ramp?: number; gap?: number; gateH?: number; lift?: number }
 export interface PlankbridgeDef extends Base { type: 'plankbridge'; span?: number; n?: number; thick?: number; limit?: number; density?: number; play?: number }
 export interface PontoonDef extends Base { type: 'pontoon'; span?: number; n?: number; thick?: number; density?: number; play?: number }
-export interface BoomDef extends Base { type: 'boom'; len?: number; thick?: number; skirt?: number; fence?: number; density?: number; spread?: number }
+export interface BoomDef extends Base { type: 'boom'; len?: number; thick?: number; skirt?: number; fence?: number; density?: number; spread?: number; sink?: number; lift?: number }
 export interface DockDef extends Base { type: 'dock'; w?: number; face?: 'left' | 'right' }
 export interface SpringpadDef extends Base { type: 'springpad'; w?: number; stroke?: number; energy?: number; rearm?: number }
 export interface PendulumDef extends Base { type: 'pendulum'; len?: number; bob?: [number, number]; mass?: number; amp?: number; motor?: boolean; speed?: number; torque?: number; hold?: number; start?: 1 | -1 }
@@ -526,12 +527,15 @@ class Pontoon implements Mech {
   }
 }
 
-// ---------------------------------------------------------------- 拦网：水面上拴着的浮木，下面挂一圈网裙（网裙是真夹具）
+// ---------------------------------------------------------------- 拦网：水面上的浮木，下面挂一圈网裙（网裙是真夹具）
+// 浮木套在两根桩上（滑动关节，竖着的轴）：只能上下浮动，不能横着挪、不能转。最低落到建的时候的水面下 sink 米（桩上的托架），
+// 最多浮起 lift 米。网下面留多高只看池深和 sink。原来用两根往外斜的缆拴在池底：车从左边顶网裙，浮木绕着左边的锚往右下方摆，
+// 一顶就被拖下去压在车上，网下面剩多高每局都不一样（#1 合并后 2-3、4-6 换了种子就卡）
 class Boom implements Mech {
   type = 'boom' as const; bodies: b2Body[] = []; joints: b2Joint[] = [];
-  log: b2Body; ropes: b2DistanceJoint[] = []; skirt: number; fence: number; level: number | null;
+  log: b2Body; guide: b2PrismaticJoint; anchors: XY[] = []; skirt: number; fence: number; level: number | null; len: number; th: number;
   constructor(private c: Ctx, readonly id: string, readonly def: BoomDef) {
-    const len = def.len ?? 2.4, th = def.thick ?? 0.5, sk = this.skirt = def.skirt ?? 0.9, spread = def.spread ?? 1.0, fe = this.fence = def.fence ?? 1.0;
+    const len = this.len = def.len ?? 2.4, th = this.th = def.thick ?? 0.5, sk = this.skirt = def.skirt ?? 0.9, spread = def.spread ?? 1.0, fe = this.fence = def.fence ?? 1.0;
     const gy = c.groundAt(def.x);
     this.level = c.waterAt(def.x, 3);
     const cy = def.y != null ? gy + def.y : this.level != null ? this.level : gy + 2;
@@ -548,16 +552,14 @@ class Boom implements Mech {
       c.poly(this.log, rect(len / 2 - 0.15, th / 2 - 0.01, len / 2 - 0.05, th / 2 + fe), 0.5, 0.3, { hide: true });
       c.poly(this.log, rect(-len / 2 + 0.05, th / 2 + fe - 0.08, len / 2 - 0.05, th / 2 + fe), 0.5, 0.3, { hide: true });
     }
-    // 两根缆往外斜着拴到池底，拉紧（浮木往上浮，缆就绷着）
-    for (const s of [-1, 1]) {
-      const end = { x: def.x + s * len / 2, y: cy - th / 2 }, ax = def.x + s * (len / 2 + spread);
-      this.ropes.push(c.rope(c.ground, this.log, { x: ax, y: c.groundAt(ax) }, end));
-    }
-    this.bodies.push(this.log); this.joints.push(...this.ropes);
+    this.guide = c.prismatic(c.ground, this.log, { x: def.x, y: cy }, { x: 0, y: 1 }, { enableLimit: true, lowerTranslation: -(def.sink ?? 0.2), upperTranslation: def.lift ?? 0.1 });
+    // 画面上两头各一根往外斜着拴到池底的缆（只是画，受力的是桩）
+    for (const s of [-1, 1]) { const ax = def.x + s * (len / 2 + spread); this.anchors.push({ x: ax, y: c.groundAt(ax) }); }
+    this.bodies.push(this.log); this.joints.push(this.guide);
   }
   step() {}
   views(out: PropView[]) {
-    const tether = this.ropes.map(r => [P(r.GetAnchorB(new b2Vec2())), P(r.GetAnchorA(new b2Vec2()))]);
+    const tether = [-1, 1].map((s, i) => [P(this.log.GetWorldPoint({ x: s * this.len / 2, y: -this.th / 2 }, new b2Vec2())), P(this.anchors[i])]);
     out.push(view(this.c, this, 'boom', this.log, { skirt: this.skirt, fence: this.fence, tether }));
   }
   state() { const p = this.log.GetPosition(); return { x: p.x, y: p.y, level: this.level }; }

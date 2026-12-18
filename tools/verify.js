@@ -1,7 +1,8 @@
 // 关卡验收（#1、#7）。每关记下来：
 //   sols   解法：[车, 道具脚本, 期望星数]。车写预设名「后轮/车身/前轮」，脚本格式见 tools/sim.js。
-//          每个解法都要在 3 个种子上、再加开头多 2 米平路（shift）上都过，星数不少于期望，而且不翻车；每关至少一个解法拿得到 ★★★
-//   traps  陷阱车：[车, 道具脚本, 期望, 原因]。期望 'fail' = 过不去，'no3' = 拿不到第三颗星（多半过得去，差在第三颗星的要求上）；
+//          每个解法都要在 8 个种子上、再加开头多 2 米平路（shift，种子 1、2）上都过，星数不少于期望，而且不翻车；每关至少一个解法拿得到 ★★★
+//          （碰巧过的解法不算：#1 合并后 2-3、4-6 换了种子就掉星）
+//   traps  陷阱车（种子 1～3 加 shift）：[车, 道具脚本, 期望, 原因]。期望 'fail' = 过不去，'no3' = 拿不到第三颗星（多半过得去，差在第三颗星的要求上）；
 //          原因是一串检查（全要成立），说明它是按设计的原因输的：
 //            ev:类型  出过这个机关事件（bridgeBroke gateOpen springFire bridgeDown pontoonSink tankFull）   !ev:类型  没出过
 //            x<数     最后停在这个位置之前（卡在哪个障碍前）   wet  车身泡过水   !wet  没泡过   hit  被摆锤撞过   flip  翻过车
@@ -11,6 +12,9 @@
 //   npx tsx tools/verify.js                 全部：解法 + 陷阱 + 矩阵（多进程并行）
 //   npx tsx tools/verify.js 3-2 3-3         只验这几关的解法和陷阱
 //   npx tsx tools/verify.js --matrix        只扫矩阵；--no-matrix 不扫
+//   npx tsx tools/verify.js --sols 2-3      只跑解法（不跑陷阱、矩阵、无尽）
+//   npx tsx tools/verify.js 2-2 --try "circle/box|9:swap:front:paddle|1"   试别的车（车|脚本|期望星数，可以写几个 --try）
+//   SOL_SEEDS=12 npx tsx tools/verify.js    解法跑种子 1～12（默认 8）
 //   JOBS=8 npx tsx tools/verify.js          并行进程数（默认 CPU 数 − 2）
 const os = require('os');
 const { spawn } = require('child_process');
@@ -34,23 +38,24 @@ const SOL = {
     sols: [['circle/box', '', 3], ['big/box', '', 3], ['circle/cup', '', 3]],
     traps: [['small/bar', '', 'no3', 'flip'], ['paddle/box', '', 'no3', 'flip']],
   },
-  '1-6': { focus: '接雨', sols: [['circle/cup', '', 3], ['circle/bucket', '', 3]], traps: [['circle/box', '', 'no3', 'drops<30']] },
+  '1-6': { focus: '接雨', sols: [['circle/cup', '', 3], ['circle/bucket', '', 3]], traps: [['circle/box', '', 'no3', 'drops<20']] },   // 26 局：水槽 40～48 滴，深桶 24～55 滴
   // ---- 第二章 涉水测试
   '2-1': { focus: '浅水：车身不沾水', sols: [['big/box', '', 3], ['circle/bar', '', 3]], traps: [['circle/box', '', 'no3', 'wet'], ['paddle/box', '', 'no3', 'wet']] },
   '2-2': {
     focus: '深水：要浮又要划',
-    sols: [['paddle/hull', '', 3], ['hook/box', '', 3], ['circle/box', '9:swap:rear:paddle', 1]],
+    sols: [['paddle/hull', '', 3], ['hook/box', '', 3], ['circle/box', '9:swap:front:paddle', 1]],   // 重画后轮也过得去，但常翘头翻车（26 个种子里一半）
     traps: [['circle/box', '', 'fail', 'x<30'], ['small/bar', '', 'fail', 'x<30']],
   },
   '2-3': {
     focus: '拦网：要沉、还要矮',
-    sols: [['small/bar', '', 3], ['small/slab', '', 2]],
+    // small/bar 也过得去（26 局里 24 局），但它在水里只比水重一点点，偶尔被水托起来顶在网裙上卡住；浅盘车身在池子里灌进水，沉得稳
+    sols: [['small/tray', '', 3], ['small/slab', '', 2]],
     traps: [['paddle/hull', '', 'fail', 'x<23'], ['circle/bar', '', 'fail', 'x<23']],
   },
   '2-4': {
     focus: '浮桥：轻车干着过，重车压沉',
     sols: [['circle/bar', '', 3]],
-    traps: [['big/boat', '', 'fail', 'x<26'], ['small/bar', '', 'no3', 'wet']],
+    traps: [['big/boat', '', 'no3', 'wet'], ['big/box', '', 'no3', 'wet'], ['small/bar', '', 'no3', 'wet']],   // 重车把浮桥压进水里，车身泡水；大约一半掉进河里（另一半湿着冲过去）
   },
   '2-5': {
     focus: '雨后深水：开口车身接满水就沉',
@@ -103,7 +108,7 @@ const SOL = {
   '4-2': {
     focus: '雨后陡坡：深桶留得住水',
     sols: [['circle/bucket', '', 3]],
-    traps: [['circle/cup', '', 'no3', 'drops<26']],
+    traps: [['circle/cup', '', 'no3', 'drops<25']],   // 20 个种子加 shift：水桶 29～42 滴，水杯 17～21 滴
   },
   '4-3': {
     focus: '雨后弹射：装了水飞不过去',
@@ -122,14 +127,16 @@ const SOL = {
   },
   '4-6': {
     focus: '沉、轻、跨坑、接雨：重画一次、球一个',
-    sols: [['small/bar', '40:swap:body:cup,50:ball', 3]],
+    // small/bar 开局也行（26 局里 25 局），偶尔在拦网下面被水托起来卡住；small/slab 重一点，沉得稳
+    sols: [['small/slab', '40:swap:body:cup,50:ball', 3]],
     traps: [['paddle/hull', '', 'fail', 'x<23'], ['small/cup', '50:ball', 'fail', 'x<23'], ['small/bar', '50:ball', 'no3', 'drops<20']],
   },
 };
 
 // 扫矩阵用的常用车（#7）
 const CARS = ['circle/box', 'small/bar', 'circle/bar', 'big/box', 'gear/box', 'star/slab', 'paddle/box', 'paddle/hull', 'hook/box', 'circle/cup', 'circle/bucket', 'big/boat'];
-const SEEDS = [1, 2, 3], SHIFT = 2;
+const SEEDS = Array.from({ length: +(process.env.TRAP_SEEDS || 3) }, (_, i) => i + 1), SHIFT = 2;   // 陷阱（TRAP_SEEDS=8 跑种子 1～8）
+const SOL_SEEDS = Array.from({ length: +(process.env.SOL_SEEDS || 8) }, (_, i) => i + 1), SHIFT_SEEDS = [1, 2];   // 解法
 const ENDLESS_SEEDS = [1, 2, 3, 4, 5], ENDLESS_TO = 400, ENDLESS_MAX = 2500;
 
 // ---------------------------------------------------------------- 子进程：跑一局，打印一行 JSON
@@ -197,8 +204,12 @@ const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.ch
 
 async function main() {
   const args = process.argv.slice(2);
-  const onlyMatrix = args.includes('--matrix'), noMatrix = args.includes('--no-matrix');
+  const onlySols = args.includes('--sols') || args.includes('--try');
+  const onlyMatrix = args.includes('--matrix'), noMatrix = args.includes('--no-matrix') || onlySols;
   const ids = args.filter(a => /^\d-\d$/.test(a));
+  // --try '车|脚本|星数'（可以写几个）：不跑记下的解法和陷阱，只把这几辆车当解法跑（调关卡时试车用）
+  const tries = args.map((a, i) => a === '--try' ? args[i + 1] : null).filter(Boolean).map(t => { const [car, script, want] = t.split('|'); return [car, script || '', +(want || 1)]; });
+  if (tries.length) { for (const id of ids) SOL[id] = Object.assign({}, SOL[id], { sols: tries }); }
   const LEVELS = require('../js/core/levels.js');
   const levels = ids.length ? LEVELS.filter(l => ids.includes(l.id)) : LEVELS;
   const N = +(process.env.JOBS || Math.max(2, os.cpus().length - 2));
@@ -207,12 +218,13 @@ async function main() {
     const sol = SOL[lv.id];
     if (!sol) { console.log(lv.id + ' 没有记解法'); continue; }
     const variants = SEEDS.map(seed => ({ seed, shift: 0 })).concat(sol.noShift ? [] : [{ seed: 1, shift: SHIFT }]);
-    sol.sols.forEach(([car, script, want], k) => { for (const v of variants) jobs.push({ kind: 'sol', id: lv.id, k, level: lv.id, car, script, want, ...v }); });
-    sol.traps.forEach(([car, script, expect, reason], k) => { for (const v of variants) jobs.push({ kind: 'trap', id: lv.id, k, level: lv.id, car, script, expect, reason, ...v }); });
+    const solVariants = SOL_SEEDS.map(seed => ({ seed, shift: 0 })).concat(sol.noShift ? [] : SHIFT_SEEDS.map(seed => ({ seed, shift: SHIFT })));
+    sol.sols.forEach(([car, script, want], k) => { for (const v of solVariants) jobs.push({ kind: 'sol', id: lv.id, k, level: lv.id, car, script, want, ...v }); });
+    if (!onlySols) sol.traps.forEach(([car, script, expect, reason], k) => { for (const v of variants) jobs.push({ kind: 'trap', id: lv.id, k, level: lv.id, car, script, expect, reason, ...v }); });
   }
   if (!noMatrix && !ids.length) for (const lv of LEVELS) for (const car of CARS) jobs.push({ kind: 'mx', id: lv.id, level: lv.id, car, script: '', seed: 1, stuck: 25 });
   // 无尽模式：几个种子，默认的车不用道具开前 ENDLESS_TO 米
-  if (!onlyMatrix && !ids.length) for (const seed of ENDLESS_SEEDS) for (const car of ['circle/box', 'big/box']) jobs.push({ kind: 'endless', id: 'endless', endless: seed, car, seed: 1, until: ENDLESS_MAX, stuck: require('../js/core/endless.js').ENDLESS_STUCK_END });
+  if (!onlyMatrix && !onlySols && !ids.length) for (const seed of ENDLESS_SEEDS) for (const car of ['circle/box', 'big/box']) jobs.push({ kind: 'endless', id: 'endless', endless: seed, car, seed: 1, until: ENDLESS_MAX, stuck: require('../js/core/endless.js').ENDLESS_STUCK_END });
   const t0 = Date.now();
   const res = await pool(jobs, N, (d, n) => { if (process.stdout.isTTY) process.stdout.write('\r' + d + '/' + n); });
   if (process.stdout.isTTY) process.stdout.write('\r');
@@ -222,7 +234,7 @@ async function main() {
 
   // ---- 解法和陷阱
   if (!onlyMatrix) {
-    console.log('\n关卡  解法 / 陷阱（种子 ' + SEEDS.join(',') + (SHIFT ? '，再加 shift +' + SHIFT + ' 米' : '') + '）');
+    console.log('\n关卡  解法（种子 ' + SOL_SEEDS.join(',') + '，再加 shift +' + SHIFT + ' 米的种子 ' + SHIFT_SEEDS.join(',') + '）/ 陷阱（种子 ' + SEEDS.join(',') + '，再加 shift +' + SHIFT + ' 米）');
     for (const lv of levels) {
       const sol = SOL[lv.id];
       if (!sol) continue;
@@ -231,14 +243,17 @@ async function main() {
       sol.sols.forEach(([car, script, want], k) => {
         const rs = pick('sol', lv.id, k);
         // 解法不许靠翻车：翻了以后自动扶正、再过去的不算干净的解法
-        const ok = rs.every(r => r.win && r.stars >= want && !r.resets);
+        const good = r => r.win && r.stars >= want && !r.resets;
+        const ok = rs.every(good);
         if (ok && want === 3) three = true;
-        console.log('  ' + flag(ok, '解法 ' + pad(car, 15) + pad(script || '不用道具', 32) + ' 期望 ★' + want + '  实际 ★' + rs.map(r => r.err ? '?' : r.stars).join('/') + '  用时 ' + rs.map(r => (r.time || 0).toFixed(1)).join('/') + 's' +
+        const ts = rs.filter(r => r.win).map(r => r.time);
+        console.log('  ' + flag(ok, '解法 ' + pad(car, 15) + pad(script || '不用道具', 32) + ' 期望 ★' + want + '  ' + rs.filter(good).length + '/' + rs.length + '  用时 ' + (ts.length ? Math.min(...ts).toFixed(1) + '～' + Math.max(...ts).toFixed(1) : '-') + 's' +
+          '  实际 ★' + rs.map(r => r.err ? '?' : r.stars).join('/') + '  ' + rs.map(r => (r.time || 0).toFixed(1)).join('/') + 's' +
           '  墨 ' + rs[0].ink + ' 水 ' + rs.map(r => r.drops).join('/') + (rs.some(r => r.log && r.log.some(l => l.includes('没用成'))) ? ' 有道具没用成' : '') +
           (rs.some(r => r.resets) ? ' 翻车 ' + rs.map(r => r.resets).join('/') : '')));
       });
       console.log('  ' + flag(three, '有拿得到 ★★★ 的解法'));
-      sol.traps.forEach(([car, script, expect, reason], k) => {
+      if (!onlySols) sol.traps.forEach(([car, script, expect, reason], k) => {
         const rs = pick('trap', lv.id, k);
         const bads = rs.map(r => r.err ? ['出错'] : (expect === 'fail' ? (r.win ? ['过关了'] : []) : (r.win && r.star3 ? ['拿了三星'] : [])).concat(why(reason, r)));
         const ok = bads.every(b => !b.length);
@@ -268,7 +283,7 @@ async function main() {
   }
 
   // ---- 无尽模式
-  if (!onlyMatrix && !ids.length) {
+  if (!onlyMatrix && !onlySols && !ids.length) {
     console.log('\n无尽模式（种子 ' + ENDLESS_SEEDS.join(',') + '，不用道具，卡住 10 秒结束；要开得过 ' + ENDLESS_TO + ' 米，也要在 ' + ENDLESS_MAX + ' 米以前停下来）');
     for (const car of ['circle/box', 'big/box']) {
       const rs = jobs.map((j, i) => [j, res[i]]).filter(([j]) => j.kind === 'endless' && j.car === car).map(([j, r]) => [j.endless, r]);

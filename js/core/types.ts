@@ -121,7 +121,7 @@ export interface HillsSeg extends SegBase { t: 'hills'; len: number; amp: number
 export interface StepsSeg extends SegBase { t: 'steps'; n: number; h: number; w: number }
 export interface PitSeg extends SegBase { t: 'pit'; w: number; d: number; wall?: number }
 /** 水池。slope：河岸每深 1 米横向几米（默认 2.8）；dock：出口是码头（竖墙），墙头比水面高这么多米，后面的路接在墙头上 */
-export interface WaterSeg extends SegBase { t: 'water'; w: number; d: number; slope?: number; dock?: number }
+export interface WaterSeg extends SegBase { t: 'water'; w: number; d: number; slope?: number; exit?: number; shelf?: number; steep?: number; dock?: number }
 /** 井：竖直的深坑，上面一般盖着机关的格栅（吊桥的水桶就挂在井里） */
 export interface WellSeg extends SegBase { t: 'well'; w: number; d: number }
 /** 关卡里的一段地形（格式见 levels.ts 开头） */

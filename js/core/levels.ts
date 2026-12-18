@@ -8,7 +8,9 @@
 //   { t: 'steps', n, h, w }                 n 级台阶，每级高 h、宽 w
 //   { t: 'pit', w, d, wall? }               宽 w、深 d 的坑；wall 坑壁的水平宽度（默认 0.25，0 是竖直的）
 //   { t: 'well', w, d }                     竖直的井（吊桥的水桶、埋在地下的水箱放在井里）
-//   { t: 'water', w, d, slope? }            宽 w、深 d 的水池；slope 河岸每深 1 米横向几米（默认 2.8，越小岸越陡）
+//   { t: 'water', w, d, slope?, exit?, shelf?, steep? }
+//                                           宽 w、深 d 的水池；slope 河岸每深 1 米横向几米（默认 2.8，越小岸越陡）；exit 出口岸（默认同 slope）；
+//                                           shelf、steep：出口岸分两段，池底往上先按 steep 陡着上到离岸顶 shelf 米，再按 exit 缓着上岸
 // 任何一段都可以加 rain: true（这段下雨）和 pickup（这段中间有个道具箱：'swap' 'ball' 或装置名 'jump' 等）。
 // 关卡字段：name 关名；tip 开局提示；teach 新手引导；start 默认的车（三个预设零件名，js/core/presets.ts）；
 //   items 开局带的道具（swap 重画、ball 球）；gadgets 开局带的装置（fly 喷射、dash 加力、jump 弹跳、float 气囊、steady 配重、grow 变大）；
@@ -123,7 +125,7 @@ const CHAPTERS: Chapter[] = [
         name: '初雨',
         tip: '前面是喷淋区。车身开口朝上就能接水，带着水到终点',
         start: car('circle/box'), items: {},
-        targetTime: 12, star3: '带 30 滴水到终点', star3Rule: { water: 30 }, timeLimit: 40,
+        targetTime: 12, star3: '带 20 滴水到终点', star3Rule: { water: 20 }, timeLimit: 40,
         segments: [
           { t: 'flat', len: 10 },
           { t: 'flat', len: 24, rain: true },
@@ -154,10 +156,11 @@ const CHAPTERS: Chapter[] = [
         name: '深水',
         tip: '水深 3 米多。要浮得起来（封闭的车身），还要划得动（桨轮）；沉下去的车爬不上对岸。圆轮划不动水，可以重画一个轮子',
         start: car('circle/box'), items: { swap: 1 },
-        targetTime: 42, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 70,
+        targetTime: 50, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 90,
         segments: [
           { t: 'flat', len: 12 },
-          { t: 'water', w: 18, d: 3.2, slope: 2 },
+          // 出口岸：池底往上先是 45° 的陡坎（1.4 米高），沉底的车爬不上去；再往上是 14° 的缓坡，浮着的车轮子直接搭上缓坡，不会翘头翻过去
+          { t: 'water', w: 18, d: 3.2, slope: 2, exit: 4, shelf: 1.8, steep: 1 },
           { t: 'flat', len: 14 },
         ],
       }),
@@ -165,7 +168,7 @@ const CHAPTERS: Chapter[] = [
         name: '拦网',
         tip: '浮在水面上的车会被拦网挡住，得沉到水底从网下面钻过去——网下面只剩一米多高',
         start: car('paddle/hull'), items: {},
-        targetTime: 18, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 60,
+        targetTime: 24, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 60,
         segments: [
           { t: 'flat', len: 12 },
           { t: 'water', w: 16, d: 2.5, slope: 3 },
@@ -176,7 +179,7 @@ const CHAPTERS: Chapter[] = [
       ]),
       L({
         name: '浮桥',
-        tip: '浮桥只托得住轻车。太重的车把浮箱压进水里，自己也掉下去',
+        tip: '浮桥只托得住轻车。太重的车把浮箱压进水里，车身泡水，多半还会掉下去',
         start: car('big/boat'), items: {},
         targetTime: 10, star3: '车身不沾水', star3Rule: { dry: true }, timeLimit: 45,
         segments: [
@@ -185,7 +188,7 @@ const CHAPTERS: Chapter[] = [
           { t: 'flat', len: 14 },
         ],
       }, x => [
-        { type: 'pontoon', x: x[1], span: 14, thick: 0.1 },
+        { type: 'pontoon', x: x[1], span: 14, thick: 0.12 },
       ]),
       L({
         name: '雨渡',
@@ -196,7 +199,8 @@ const CHAPTERS: Chapter[] = [
           { t: 'flat', len: 8 },
           { t: 'flat', len: 20, rain: true },
           { t: 'flat', len: 4 },
-          { t: 'water', w: 18, d: 3.2, slope: 2 },
+          // 出口岸缓一点（18°）：桨轮车浮着搭上 26° 的岸，常常翘头往后翻
+          { t: 'water', w: 18, d: 3.2, slope: 2, exit: 3 },
           { t: 'flat', len: 14 },
         ],
       }),
@@ -207,7 +211,7 @@ const CHAPTERS: Chapter[] = [
         targetTime: 37, star3: '不用道具', star3Rule: { noItems: true }, timeLimit: 70,
         segments: [
           { t: 'flat', len: 12 },
-          { t: 'water', w: 16, d: 3, slope: 2 },
+          { t: 'water', w: 16, d: 3, slope: 2, exit: 3 },   // 出口岸 18°（同 2-5）
           { t: 'flat', len: 14 },
         ],
       }),
@@ -324,10 +328,10 @@ const CHAPTERS: Chapter[] = [
         name: '雨坡',
         tip: '雨后是一段 35° 的陡坡。车一仰，浅的车身里的水就往后泼出去',
         start: car('circle/cup'), items: {},
-        targetTime: 18, star3: '带 26 滴水到终点', star3Rule: { water: 26 }, timeLimit: 50,
+        targetTime: 18, star3: '带 25 滴水到终点', star3Rule: { water: 25 }, timeLimit: 50,
         segments: [
           { t: 'flat', len: 8 },
-          { t: 'flat', len: 26, rain: true },
+          { t: 'flat', len: 34, rain: true },
           { t: 'slope', len: 10, rise: 7 },
           { t: 'flat', len: 14 },
         ],
