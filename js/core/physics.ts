@@ -115,7 +115,8 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   // 灌水喷起来的毛病在 fluid.ts 里治：粒子不贴着横条建。见 docs/physics.md 第 19 条）
   let ballSkin: b2Fixture | null = null;
   class WaterFilter extends b2ContactFilter {
-    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin; }
+    // 机关上标了 dry 的夹具（拦网浮木上的网栏，props.ts）水也穿得过去
+    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin && !f.GetUserData().dry; }
     ShouldCollideParticleParticle() { return true; }
   }
   world.SetContactFilter(new WaterFilter());
@@ -219,15 +220,12 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   }
 
   // 轮子压在车以外的刚体（地面、机关、球壳）上的力（牛）：上一步各接触点法向冲量之和 / dt
-  // 车的零件（车身、轮子、装置的脚）。落地删雨时球也算车上的（fluid.ts 的 soak）
-  const isCarPart = (o: b2Body) => o === car.body.b || o === car.front.b || o === car.rear.b || !!(o.GetUserData() as { car?: boolean }).car;
-  fluid.carTest(o => isCarPart(o) || (car.ball != null && o === car.ball.body.b));
   function wheelLoad(b: b2Body, dt: number) {
     let imp = 0;
     for (let e = b.GetContactList(); e; e = e.next) {
       if (!e.contact.IsTouching()) continue;
       const o = e.other;
-      if (isCarPart(o)) continue;
+      if (o === car.body.b || o === car.front.b || o === car.rear.b || (o.GetUserData() as { car?: boolean }).car) continue;
       const m = e.contact.GetManifold();
       for (let k = 0; k < m.pointCount; k++) imp += m.points[k].normalImpulse;
     }

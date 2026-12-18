@@ -4,7 +4,7 @@
 //   雨     喷淋龙门架的喷嘴（雨区最高的地面上方 RAIN_NOZZLE 米）往下发射粒子，带寿命，没接住的到时间就消失；
 //   分类   每隔几步看一遍：在车身凹槽里的粒子（接住的雨、灌进来的池水）一直留着，并且计数（车上有多少水，只是读数）；
 //          在活着的池子里的粒子一直留着；其他的（溅出去的、洒在地上的）给一个寿命，到时间消失；
-//   落地   雨、溅出池子的散水碰到地面（雨还有车和机关的外面）就删掉（渗掉、碎掉），画面上记一个水花（见 soak）。
+//   落地   雨、溅出池子的散水碰到地面（和静态的机关）就删掉（渗掉、碎掉），画面上记一个水花（见 soak）。
 // 粒子硬上限 PARTICLE_CAP：到了上限就不再发雨。
 import { b2BodyType, b2PolygonShape, b2Transform, b2Vec2 } from '@box2d/core';
 import type { b2Body, b2World } from '@box2d/core';
@@ -184,12 +184,11 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   // 引擎里粒子和刚体之间的压力接触像一根弹簧：粒子靠近刚体时有阻尼，弹回去时没有。成片的水互相压着、拖着，看不出来；
   // 一颗一颗的雨落到地上就被弹起来（4-2：87% 的雨弹起 0.3 米以上，中位 0.68 米；阻尼加到 1 也还有 64%），像一地乱跳的珠子。
   // 真的雨落地就碎了、渗进地里、顺着地面流走。所以每步之后看引擎的粒子-刚体接触：
-  //   雨碰到地面和机关、散水碰到地面，并且不在池子、容器里，就删掉（只是删粒子，不加力），删的地方记一个水花给画面（不进物理）。
-  //   碰到车的雨不删：打在车身边沿上弹进凹槽的雨也是接到的雨，删了的话 4-2 接的雨少两成（30～42 滴变成 18～33 滴），
-  //   关卡接雨的星是按原来的接法定的。车的零件由 isCar 判断（physics.ts 给）
+  //   雨和散水碰到静态刚体（地面、静态的机关），并且不在池子、容器里，就删掉（只是删粒子，不加力），删的地方记一个水花给画面（不进物理）。
+  //   碰到车和会动的机关的不删：打在车身、水桶边沿上弹进去的雨也是接到的雨。删了的话 4-2 车接的雨少两成（30～42 滴变成 18～33 滴），
+  //   关卡接雨的星是按原来的接法定的
   const splash = new Float32Array(SPLASH_N * 3);   // [x, y, 时刻] 环形
   let nsplash = 0;
-  let isCar: (b: b2Body) => boolean = () => false;
   function soak() {
     const nc = ps.GetBodyContactCount();
     if (!nc) return;
@@ -198,7 +197,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     for (let k = 0; k < nc; k++) {
       const c = bc[k], i = c.index, tag = ud[i];
       if (!tag || flags[i] & b2ParticleFlag.b2_zombieParticle) continue;
-      if (tag === STRAY ? c.body.GetType() !== b2BodyType.b2_staticBody : isCar(c.body)) continue;
+      if (c.body.GetType() !== b2BodyType.b2_staticBody) continue;
       const p = pos[i];
       if (kept(p.x, p.y)) continue;
       ps.DestroyParticle(i);
@@ -306,7 +305,6 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     count: () => ps.GetParticleCount(),
     keep: (fn: (x: number, y: number) => boolean) => { keepers.push(fn); },
     alwaysRain: (x0: number, x1: number) => { always.push([x0, x1]); },
-    carTest: (fn: (b: b2Body) => boolean) => { isCar = fn; },   // 哪些刚体是车的零件（落地删雨时不算）
   };
 }
 

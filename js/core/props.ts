@@ -65,7 +65,7 @@ import { WATER } from './water';
 
 declare module '@box2d/core' {
   interface b2BodyUserDataMap { propTag: PropTag }
-  interface b2FixtureUserDataMap { propHide: boolean }
+  interface b2FixtureUserDataMap { propHide: boolean; dry: boolean }
 }
 
 export type Pt = [number, number];
@@ -173,12 +173,13 @@ class Ctx {
   body(type: b2BodyType, x: number, y: number, angle: number, tag: PropTag, opt?: { bullet?: boolean }): b2Body {
     return this.world.CreateBody({ type, position: { x, y }, angle, userData: { propTag: tag }, bullet: !!(opt && opt.bullet) });
   }
-  poly(b: b2Body, pts: Pt[], density: number, friction: number, opt?: { sensor?: boolean; hide?: boolean; restitution?: number }): b2Fixture {
+  // dry：水（粒子）穿得过去（physics.ts 的接触过滤），比如水面上的网
+  poly(b: b2Body, pts: Pt[], density: number, friction: number, opt?: { sensor?: boolean; hide?: boolean; restitution?: number; dry?: boolean }): b2Fixture {
     const sh = new b2PolygonShape();
     sh.Set(pts.map(p => new b2Vec2(p[0], p[1])));
     return b.CreateFixture({
       shape: sh, density, friction, restitution: opt && opt.restitution || 0, isSensor: !!(opt && opt.sensor),
-      userData: opt && opt.hide ? { propHide: true } : undefined,
+      userData: opt && (opt.hide || opt.dry) ? { propHide: !!opt.hide, dry: !!opt.dry } : undefined,
     });
   }
   // 地面上加一块静态外形（世界坐标的凸多边形，≤ 8 个点）
@@ -546,11 +547,13 @@ class Boom implements Mech {
     c.poly(this.log, rect(-len / 2, yb, -len / 2 + t, -th / 2 + 0.01), 0.8, 0.3, { hide: true });
     c.poly(this.log, rect(len / 2 - t, yb, len / 2, -th / 2 + 0.01), 0.8, 0.3, { hide: true });
     c.poly(this.log, rect(-len / 2, yb, len / 2, yb + t), 0.8, 0.3, { hide: true });
-    // 浮木上面一道网栏（两根立柱 + 顶上一根横杆）：浮在水面的车轮子半径 0.8，爬不过浮木加网栏
+    // 浮木上面一道网栏（两根立柱 + 顶上一根横杆）：浮在水面的车轮子半径 0.8，爬不过浮木加网栏。
+    // 网栏是网，水穿得过去（dry）：原来车开进池子溅起来的水滴落在网栏的角上（立柱和横杆两个夹具一起推它），
+    // 正往上浮的浮木一顶，一滴水就飞到 6～8 米高（2-3 四个种子里两个，#21）
     if (fe > 0) {
-      c.poly(this.log, rect(-len / 2 + 0.05, th / 2 - 0.01, -len / 2 + 0.15, th / 2 + fe), 0.5, 0.3, { hide: true });
-      c.poly(this.log, rect(len / 2 - 0.15, th / 2 - 0.01, len / 2 - 0.05, th / 2 + fe), 0.5, 0.3, { hide: true });
-      c.poly(this.log, rect(-len / 2 + 0.05, th / 2 + fe - 0.08, len / 2 - 0.05, th / 2 + fe), 0.5, 0.3, { hide: true });
+      c.poly(this.log, rect(-len / 2 + 0.05, th / 2 - 0.01, -len / 2 + 0.15, th / 2 + fe), 0.5, 0.3, { hide: true, dry: true });
+      c.poly(this.log, rect(len / 2 - 0.15, th / 2 - 0.01, len / 2 - 0.05, th / 2 + fe), 0.5, 0.3, { hide: true, dry: true });
+      c.poly(this.log, rect(-len / 2 + 0.05, th / 2 + fe - 0.08, len / 2 - 0.05, th / 2 + fe), 0.5, 0.3, { hide: true, dry: true });
     }
     this.guide = c.prismatic(c.ground, this.log, { x: def.x, y: cy }, { x: 0, y: 1 }, { enableLimit: true, lowerTranslation: -(def.sink ?? 0.2), upperTranslation: def.lift ?? 0.1 });
     // 画面上两头各一根往外斜着拴到池底的缆（只是画，受力的是桩）
