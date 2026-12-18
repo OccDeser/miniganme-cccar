@@ -7,7 +7,7 @@ import type { PropDef, PropEvent, PropHandle, PropView } from './props';
 
 // ---------------------------------------------------------------- 几何
 
-/** 点 [x, y]（米，y 向上）。字库原始坐标是 0–1024、y 向下，buildShape 里换算 */
+/** 点 [x, y]（米，y 向上） */
 export type Pt = [number, number];
 /** 线段 [x0, y0, x1, y1]（米，局部坐标）：一笔拆成的直线段，也是碰撞体 */
 export type Seg = [number, number, number, number];
@@ -23,7 +23,7 @@ export type ShapeRole = 'wheel' | 'body';
 
 /** 一笔画零件：点列（米，y 向上）。预设零件还带着预设名 */
 export interface StrokeSpec { pts: Pt[]; name?: string }
-/** 零件说明：字、预设名（'circle'、'box'，见 presets.ts）或一笔画 { pts } */
+/** 零件说明：预设名（'circle'、'box'，见 presets.ts）或一笔画 { pts }。别的字符串（旧存档里的字）认不出，partShape 返回 null */
 export type PartSpec = string | StrokeSpec;
 /** 三个部位各用什么 */
 export type Setup = Record<Role, PartSpec>;
@@ -36,9 +36,8 @@ export interface Cells { x: Float32Array; y: Float32Array; kind: Uint8Array; n: 
 /** 整张网格：数车里的水（粒子在不在凹槽格里）。kind 按 j * nx + i 存 */
 export interface Grid { x0: number; y0: number; nx: number; ny: number; kind: Uint8Array }
 
-/** 一个字或一笔画变成的物理形状（shape.ts 的 finish() 造出来） */
+/** 一笔画变成的物理形状（shape.ts 的 fromStroke 造出来） */
 export interface Shape {
-  char: string | null;        // 字；一笔画是 null
   role: ShapeRole;
   th: number;                 // 笔画半宽
   strokes: Pt[][];            // 笔画（局部坐标），画面用
@@ -57,10 +56,9 @@ export interface Shape {
   centroid: { x: number; y: number };   // 重心（按笔画长度均匀分布）
   axleY: number;              // 轮轴在局部坐标里的高度
   airArea: number;            // 密封气舱的面积
-  // 一笔画才有
-  id?: string;                // 缓存键
-  points?: Pt[];              // 处理过的点列
-  closed?: boolean;           // 首尾接上了（里面是密封气舱）
+  id: string;                 // 缓存键
+  points: Pt[];               // 处理过的点列
+  closed: boolean;            // 首尾接上了（里面是密封气舱）
 }
 
 // ---------------------------------------------------------------- 车
@@ -100,15 +98,19 @@ export type Physics = ReturnType<typeof createPhysics>;
 /** 雨的旧接口（雨现在是粒子，在 physics 里）：caught() = 车里的水粒子数；drops、splashes 是空的 */
 export interface Rain { caught(): number; drops: { x: number; y: number }[]; splashes: { x: number; y: number; t: number }[]; vx: number }
 
-// ---------------------------------------------------------------- 技能和道具
+// ---------------------------------------------------------------- 装置和道具
 
+/** 装置的种类（物理做法见 physics.ts，名字和持续时间见 skills.ts） */
 export type SkillKind = 'fly' | 'dash' | 'jump' | 'float' | 'steady' | 'grow';
-export type ItemKind = 'swap' | 'ball' | 'skill';
+/** 道具：按个数用的重画、球 */
+export type ItemKind = 'swap' | 'ball';
+/** 道具箱的种类：道具，或者 'skill' 装置箱（里面是哪种装置见 Pickup.gadget） */
+export type PickupKind = ItemKind | 'skill';
 export type EffectKind = 'ball' | SkillKind;
-/** 装置：路上捡、开局带，按种类计数，点一下装上（物理做法见 physics.ts）。和技能字共用 SkillKind */
+/** 装置：路上捡、开局带，按种类计数，点一下装上 */
 export type GadgetKind = SkillKind;
 
-export interface SkillDef { name: string; time: number; chars: string; desc: string }
+export interface SkillDef { name: string; time: number; desc: string }
 export interface ItemDef { name: string; icon: string; desc: string }
 
 // ---------------------------------------------------------------- 关卡和地形
@@ -131,7 +133,7 @@ export interface Level {
   name: string;               // 关名
   tip?: string;               // 开局提示
   teach?: 'basics' | 'items'; // 新手引导
-  start: Setup;               // 默认的三个字（玩家开局前可以改）
+  start: Setup;               // 默认的三个零件（玩家开局前可以改）
   items?: Partial<Record<ItemKind, number>>;   // 开局带的道具
   gadgets?: Partial<Record<GadgetKind, number>>; // 开局带的装置
   targetTime: number;         // 两星时间
@@ -164,7 +166,7 @@ export interface Feature { x0: number; x1: number; type: FeatureType; label: str
 export interface Pool { x0: number; x1: number; level: number; bottom: number; poly: Pt[]; shell: Pt[]; grate: [number, number, number, number][] }
 export interface Zone { x0: number; x1: number }
 /** 道具箱：在这段地形的中间，悬在地面（或水面）上方 */
-export interface Pickup { x: number; y: number; item: ItemKind; gadget?: GadgetKind; taken: boolean }   // gadget：装置箱里是哪种装置
+export interface Pickup { x: number; y: number; item: PickupKind; gadget?: GadgetKind; taken: boolean }   // gadget：装置箱里是哪种装置
 
 export interface Terrain {
   points: Pt[];               // 地面折线
@@ -188,9 +190,9 @@ export type SessionEvent =
   | { type: 'changed'; role: Role; ch: PartSpec }
   | { type: 'swap-end' }
   | { type: 'effect'; kind: 'ball' }
-  | { type: 'effect'; kind: SkillKind; role?: Role; ch?: PartSpec }   // 装置没有 role、ch
+  | { type: 'effect'; kind: SkillKind }
   | { type: 'effect-end'; kind: EffectKind }
-  | { type: 'pickup'; item: ItemKind; gadget?: GadgetKind }
+  | { type: 'pickup'; item: PickupKind; gadget?: GadgetKind }
   | { type: 'win' }
   | { type: 'lose' }
   | { type: 'prop'; prop: PropEvent };   // 关卡机关的事：gateOpen、bridgeBroke、tankFull ……
@@ -204,7 +206,7 @@ export interface Result {
   distance: number; endless: boolean;
 }
 
-/** 正在用“换字”：applied 是第一次换上的时间（真实秒数） */
+/** 正在重画：applied 是第一次换上的时间（真实秒数） */
 export interface SwapState { role: Role; applied: null | { at: number } }
 
 export type SwapResult = 'closed' | 'invalid' | 'applied' | 'corrected';
@@ -215,8 +217,8 @@ export interface Session {
   terrain: Terrain;
   phys: Physics;
   rain: Rain;
-  setup: Setup;               // 开局的三个字
-  parts: Setup;               // 现在的三个字
+  setup: Setup;               // 开局的三个零件
+  parts: Setup;               // 现在的三个零件
   items: Record<ItemKind, number>;
   gadgets: Record<GadgetKind, number>;   // 手上的装置，按种类计数
   time: number;               // 游戏时间（慢放时走得慢）
@@ -235,7 +237,6 @@ export interface Session {
   events: SessionEvent[];
   effect(): Effect | null;
   busy(): boolean;
-  skillRoles(): Role[];       // 车上带技能的部位
   canUse(item: ItemKind): boolean;
   beginSwap(role?: Role): boolean;
   swapRole(role: Role): void;
@@ -243,7 +244,6 @@ export interface Session {
   endSwap(): void;
   swapLeft(): number | null;
   useBall(): boolean;
-  useSkill(role: Role): boolean;
   canUseGadget(kind: GadgetKind): boolean;
   useGadget(kind: GadgetKind): boolean;
   update(dt: number, view?: View): void;

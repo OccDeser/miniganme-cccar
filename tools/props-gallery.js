@@ -13,7 +13,7 @@ const { font } = require('../js/game/draw.js');
 // 路：平地（箱子、跷跷板、称重闸门）、坑（木板桥）、平地、深池（浮桥、拦网、码头）、长平地（水炮、弹簧板、摆锤、升降台、倒水坎、吊桥、水箱）
 const SCENE = {
   segs: [{ t: 'flat', len: 34 }, { t: 'pit', w: 5, d: 2.2 }, { t: 'flat', len: 10 }, { t: 'water', w: 26, d: 2.6, slope: 1 }, { t: 'flat', len: 110 }],
-  picks: { rear: '口', body: '山', front: '口' }, time: 0.3,
+  picks: { rear: 'circle', body: 'wave', front: 'circle' }, time: 0.3,
 };
 const R = 0.17;   // 水粒子半径
 
@@ -187,7 +187,7 @@ function main() {
   const T = harness({ H: 812, dpr: 2, out });
   T.toScene('title', 2000);
   const tut = T.G.state.data.tut || (T.G.state.data.tut = {});
-  for (const k of ['box', 'water', 'rain', 'swap', 'ball', 'skill']) tut['h_' + k] = 1;
+  for (const k of ['box', 'water', 'rain', 'swap', 'ball', 'gadget']) tut['h_' + k] = 1;
   const { createWorldView } = require('../js/game/world-view.js');
   for (const [ch, key] of [[0, 'c1'], [1, 'c2'], [2, 'c3'], [3, 'c4']]) {
     if (only.length && !only.includes(key)) continue;

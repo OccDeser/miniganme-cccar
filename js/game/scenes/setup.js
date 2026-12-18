@@ -194,7 +194,6 @@ module.exports = function createSetup(G) {
     const carry = [];
     for (const k of ['swap', 'ball']) if (def.items && def.items[k]) carry.push([ui.ITEM_ICON[k], def.items[k]]);
     for (const k of ORDER) if (def.gadgets && def.gadgets[k]) carry.push([k, def.gadgets[k]]);
-    if (def.items && def.items.skill) carry.push(['skill', def.items.skill]);   // 旧关卡没写种类的装置
     let cx = x1;
     for (let i = carry.length - 1; i >= 0; i--) {
       const [ic, n] = carry[i];

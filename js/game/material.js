@@ -1,6 +1,5 @@
 // 白色工程原型材质：把零件的几何笔画（shape.segs + 半宽 th）画成试车场里的原型车零件。
-// 零件可以是玩家一笔画完的任意形状（几十到上百个短段的平滑长折线，有尖角、弧线、自交、首尾相接的环），
-// 也可以是 shape.js 规整过的汉字笔画。
+// 零件是玩家一笔画完的任意形状或预设零件（几十到上百个短段的平滑长折线，有尖角、弧线、自交、首尾相接的环）。
 // 纯计算 + 2D 画布，不依赖游戏、平台或引擎：微信小游戏的 Canvas、node 的 @napi-rs/canvas 都能用。
 // 画出来的形状就是碰撞的形状：中线按 2th 宽一整条描出来，圆角连接、圆头（物理是每段一个盒子、两头伸出 0.9 th，
 // 只在笔画两端的角上差一点），短段之间没有接缝和凸头。
@@ -22,7 +21,6 @@
 //   drawDirect(ctx, shape, x, y, kk, angle, opt)     没有离屏画布时直接画（平涂 + 轮廓 + 螺栓，没有分方向的边光）
 //   drawBolts / drawHub / drawLink                   螺栓、轮毂盖、车身到轮轴的连接件
 //   linkAnchor(shape, ax, ay)                        连接件在车身上的起点：笔画中线上离轮轴最近的点
-//   drawFlat(ctx, lines, x, y, k, color, width)      界面里的字：平涂、圆头、均匀线宽
 //   trail(ctx, points, opt)                          画板的笔迹：白色技术笔，均匀线宽、圆头
 //   createCache({ createCanvas, maxEntries, maxPixels }) → { part(shape, dens), stats(), clear() }  LRU 贴图缓存
 //   tier(px)                                          尺寸档（每档差 2^(1/3) 倍，向上取）
@@ -61,15 +59,6 @@ function rng(seed) {
 function strHash(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-// 0–1024 字形中线的指纹（界面字形缓存用）
-function strokesKey(strokes) {
-  let h = 2166136261 ^ strokes.length;
-  for (const s of strokes) {
-    h = Math.imul(h ^ s.length, 16777619);
-    for (const p of s) { h = Math.imul(h ^ (p[0] * 7 | 0), 16777619); h = Math.imul(h ^ (p[1] * 13 | 0), 16777619); }
-  }
   return h >>> 0;
 }
 
@@ -219,7 +208,7 @@ function geometry(shape) {
     });
     if (bolts.length > 12) bolts = [];
   }
-  g = { lines, infos, th, wheel, box, marker, bolts, boltR, hubR, seed: strHash((shape.char || '') + (shape.role || '') + shape.segs.length) };
+  g = { lines, infos, th, wheel, box, marker, bolts, boltR, hubR, seed: strHash((shape.role || '') + shape.segs.length) };
   geoCache.set(shape, g);
   return g;
 }
@@ -618,19 +607,8 @@ function drawThumb(ctx, shape, x, y, w, h, opt) {
   return f;
 }
 
-// ---------- 界面里的字、写字板的笔迹 ----------
-// lines：折线（任意单位），画到 (x + px·k, y + py·k)；平涂、圆头、均匀线宽
-function drawFlat(ctx, lines, x, y, k, color, width) {
-  if (!lines || !lines.length) return;
-  ctx.save();
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.lineWidth = width; ctx.strokeStyle = color;
-  trace(ctx, lines, x, y, k, k);
-  ctx.stroke();
-  ctx.restore();
-}
-
-// 写字板：白色技术笔。均匀线宽、圆头，折线用中点二次曲线连顺；底下垫一道很淡的暗边，浅底上也看得见。
+// ---------- 画板的笔迹 ----------
+// 画板：白色技术笔。均匀线宽、圆头，折线用中点二次曲线连顺；底下垫一道很淡的暗边，浅底上也看得见。
 // opt.width 线宽；opt.color；opt.alpha；opt.live 笔还按着（笔尖一点微光）
 function trail(ctx, points, opt) {
   opt = opt || {};
@@ -705,5 +683,5 @@ function tier(v) {
 
 module.exports = {
   LIGHT, PAL, geometry, polylines, renderPart, drawPart, drawShadow, drawDirect, drawBolts, drawHub, drawLink, linkAnchor,
-  crashMark, thumbFit, drawThumb, drawFlat, trail, createCache, tier, strokesKey,
+  crashMark, thumbFit, drawThumb, trail, createCache, tier,
 };

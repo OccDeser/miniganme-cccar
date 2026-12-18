@@ -6,7 +6,6 @@ import { b2BodyType } from '@box2d/core';
 import type { b2Body } from '@box2d/core';
 import C = require('./config');
 import LEVELS = require('./levels');
-import { skillOf } from './skills';
 import { buildTerrain } from './terrain';
 import { createPhysics } from './physics';
 import { PROPS, createProps } from './props';
@@ -96,11 +95,11 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     def, levelIndex, terrain, phys, rain,
     setup: Object.assign({}, start),
     parts: Object.assign({}, start),
-    items: { swap: items0.swap || 0, ball: items0.ball || 0, skill: items0.skill || 0 },
+    items: { swap: items0.swap || 0, ball: items0.ball || 0 },
     gadgets: Object.assign({ fly: 0, dash: 0, jump: 0, float: 0, steady: 0, grow: 0 }, def.gadgets || {}),
     time: 0,                // 游戏时间（慢放时走得慢）
     realTime: 0,
-    swap: null,             // 正在用“换字”：{ role, applied: null 或 { at } }
+    swap: null,             // 正在重画：{ role, applied: null 或 { at } }
     changes: 0,
     used: new Set([start.front, start.rear, start.body]),
     itemsUsed: 0,
@@ -120,9 +119,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
   // 画面用的粒子水：{ pos, count, radius, vel }（world-view 每帧取一次）
   s.fluid = () => phys.fluid();
   s.busy = () => !!(phys.car.effect || s.swap);
-  // 车上带技能的部位
-  s.skillRoles = () => ROLES.filter(r => skillOf(s.parts[r]));
-  s.canUse = item => s.state === 'play' && s.items[item] > 0 && !s.busy() && (item !== 'skill' || s.skillRoles().length > 0);
+  s.canUse = item => s.state === 'play' && s.items[item] > 0 && !s.busy();
 
   function apply(role: Role, ch: PartSpec) {
     if (!phys.setPart(role, ch)) return false;
@@ -134,15 +131,15 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     return true;
   }
 
-  // ---- 道具：换字 ----
-  // 开始写字（游戏变慢）。写之前取消不扣道具
+  // ---- 道具：重画 ----
+  // 开始重画（游戏变慢）。画之前取消不扣道具
   s.beginSwap = function (role) {
     if (!s.canUse('swap')) return false;
     s.swap = { role: role || 'front', applied: null };
     return true;
   };
   s.swapRole = function (role) { if (s.swap && !s.swap.applied) s.swap.role = role; };
-  // 写好一个字。第一次换上扣一个道具；之后一小段时间内可以纠正（换成候选里的其他字），不再扣
+  // 画好一笔。第一次换上扣一个道具；之后一小段时间内可以再画一次纠正，不再扣
   s.swapWrite = function (ch) {
     const w = s.swap;
     if (!w || s.state !== 'play') return 'closed';
@@ -169,15 +166,6 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
     if (!s.canUse('ball') || !phys.useEffect('ball')) return false;
     s.items.ball--; s.itemsUsed++;
     s.events.push({ type: 'effect', kind: 'ball' });
-    return true;
-  };
-
-  // ---- 道具：技能。role 为要激活的那个字所在的部位 ----
-  s.useSkill = function (role) {
-    const kind = skillOf(s.parts[role]);
-    if (!kind || !s.canUse('skill') || !phys.useEffect(kind)) return false;
-    s.items.skill--; s.itemsUsed++;
-    s.events.push({ type: 'effect', kind, role, ch: s.parts[role] });
     return true;
   };
 
@@ -219,7 +207,7 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
       if (!p.taken && Math.abs(x - p.x) < 1.5) {
         p.taken = true;
         if (p.gadget) s.gadgets[p.gadget]++;
-        else s.items[p.item]++;
+        else if (p.item !== 'skill') s.items[p.item]++;   // 装置箱（'skill'）一定带着 gadget
         s.events.push({ type: 'pickup', item: p.item, gadget: p.gadget });
       }
     }

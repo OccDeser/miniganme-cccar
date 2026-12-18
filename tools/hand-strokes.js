@@ -87,7 +87,7 @@ function fromPoints(P, role, opt) {
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   for (const s of segs) { bx0 = Math.min(bx0, s[0], s[2]); bx1 = Math.max(bx1, s[0], s[2]); by0 = Math.min(by0, s[1], s[3]); by1 = Math.max(by1, s[1], s[3]); }
   return {
-    char: null, role, th, segs, strokes: [pts],
+    role, th, segs, strokes: [pts],
     bbox: { x0: bx0 - th, y0: by0 - th, x1: bx1 + th, y1: by1 + th },
     axleY: wheel ? 0 : by0,
   };

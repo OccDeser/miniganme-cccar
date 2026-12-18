@@ -1,7 +1,7 @@
 // 在一关里试几种开局 × 几种道具脚本，看能不能过、用时多少。
 //   npx tsx tools/try.js 3-2 layout                          看这关每段地形从几米到几米、道具箱在哪
-//   npx tsx tools/try.js 3-2 "十一十 口一口" "" "10:ball,40:ball"
-//       第二个参数是一串开局（后轮 车身 前轮，空格分开），后面每个参数是一个道具脚本（空串 = 不用道具）
+//   npx tsx tools/try.js 3-2 "circle/bar paddle/box" "" "10:ball,40:ball"
+//       第二个参数是一串开局（预设名「后轮/车身/前轮」，空格分开），后面每个参数是一个道具脚本（空串 = 不用道具，格式见 sim.js）
 const { LEVELS } = require('../js/core/session.js');
 const { buildTerrain } = require('../js/core/terrain.js');
 const { run } = require('./sim.js');

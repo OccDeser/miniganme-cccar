@@ -46,7 +46,7 @@ const cache = new Map<string | null, Traits | null>();
 export function traits(spec: PartSpec, role: Role | ShapeRole): Traits | null {
   const wheel = role !== 'body';
   const sh = partShape(spec, wheel ? 'wheel' : 'body');
-  const key = sh && (sh.id || ((wheel ? 'w' : 'b') + sh.char));
+  const key = sh ? sh.id : null;
   if (sh && cache.has(key)) return cache.get(key)!;
   const t = sh ? (wheel ? wheelTraits(sh) : bodyTraits(sh)) : null;
   cache.set(key, t);

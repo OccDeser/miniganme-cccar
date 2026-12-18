@@ -2,10 +2,9 @@
 //   title  标题、按钮、logo：得意黑 Smiley Sans Oblique（atelier-anchor/smiley-sans 的 release 压缩包里的 ttf）
 //   body   正文、说明：思源黑体 Noto Sans SC（google/fonts 的可变字体，固定字重 500）
 //   mono   数字、尺寸标注、HUD：Barlow Semi Condensed SemiBold（只要 ASCII 和几个符号）
-// 流程：下载原始字体到 .cache/fonts/（不提交）→ 扫 js/ 里所有字符串里的字 + 常用标点数字字母 → 子集化 →
+// 流程：下载原始字体到 .cache/fonts/（不提交）→ 扫 js/ 里（.js 和 .ts）所有字符串里的字 + 常用标点数字字母 → 子集化 →
 //       改掉字体内部的名字（OFL 的保留字体名不能用在修改版上：得意黑保留了 Smiley、得意黑）→ 写到 assets/fonts/，附许可证。
 // 游戏里加了新文字要重新跑：node tools/make-assets.js fonts（不在子集里的字会退回系统字体）。
-// 玩家写的任意字（候选字、部位卡、字库）不要用字体画，用 glyph()。
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -79,7 +78,7 @@ function collectChars(root) {
     for (const f of fs.readdirSync(d)) {
       const p = path.join(d, f);
       if (fs.statSync(p).isDirectory()) walk(p);
-      else if (f.endsWith('.js') && !f.includes('.min.')) {
+      else if (/\.(js|ts)$/.test(f) && !f.includes('.min.')) {   // 关卡名、提示、预设零件和装置的名字在 js/core 的 .ts 里
         for (const s of stringsOf(fs.readFileSync(p, 'utf8'))) for (const ch of s) if (ch.codePointAt(0) > 0x2000) set.add(ch);
       }
     }

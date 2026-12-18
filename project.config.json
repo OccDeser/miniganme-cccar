@@ -51,10 +51,6 @@
         "type": "suffix"
       },
       {
-        "value": "data/glyphs.js",
-        "type": "file"
-      },
-      {
         "value": "tsconfig.json",
         "type": "file"
       }

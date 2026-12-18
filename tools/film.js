@@ -24,23 +24,23 @@ const FORD = [{ t: 'flat', len: 8 }, { t: 'water', w: 16, d: 1.8, slope: 2.2 }, 
 const RAMP = [{ t: 'flat', len: 8 }, { t: 'slope', len: 6, rise: 2.8 }, { t: 'flat', len: 20 }];
 const car = (rear, body, front) => ({ rear, body, front });
 
-// 场景：路、三个零件（后轮 车身 前轮，可以是字也可以是 presets 里的预设名）、从第几秒开始拍、每隔几秒一张、拍几张
+// 场景：路、三个零件（后轮 车身 前轮，presets.ts 里的预设名）、从第几秒开始拍、每隔几秒一张、拍几张
 // fill：一开始往车身凹槽里倒满几成水；brake：第几秒把马达停住（急刹，看水往前涌、洒出去）
 // level：拍一关（关卡编号如 '3-3'）；script：按位置用道具，格式同 sim.js
 // drop：和 calib-test.js 的水箱一样，水池灌好后把车摆到池子中间的水面上、关掉马达，看它浮还是沉；whole：截整个比赛画面（看得到池底）
 const SCENES = {
-  'rain-shan': { segs: RAIN, picks: car('十', '山', '十'), start: 2, every: 0.7, frames: 18 },
-  'rain-hui': { segs: RAIN, picks: car('十', '凹', '十'), start: 2, every: 0.7, frames: 18 },
-  'water-kou-shi': { segs: POOL, picks: car('十', '口', '十'), start: 1.5, every: 0.8, frames: 18 },
-  'water-kou-kou': { segs: POOL, picks: car('口', '口', '口'), start: 1.5, every: 0.8, frames: 18 },
-  'water-kou-mi': { segs: POOL, picks: car('米', '口', '米'), start: 1.5, every: 0.8, frames: 18 },
-  'water-hui-mi': { segs: POOL, picks: car('米', '回', '米'), start: 1.5, every: 0.8, frames: 18 },
-  'water-shi-shi': { segs: POOL, picks: car('十', '十', '十'), start: 1.5, every: 0.8, frames: 18 },
-  'water-yi-mi': { segs: POOL, picks: car('米', '一', '米'), start: 1.5, every: 0.8, frames: 18 },
-  'water-shan-mi': { segs: POOL, picks: car('米', '山', '米'), start: 1.5, every: 0.8, frames: 18 },
-  'slosh-brake': { segs: FLAT, picks: car('米', '心', '米'), fill: 0.75, brake: 2.6, start: 1.6, every: 0.2, frames: 24 },
-  'spill-slope': { segs: STEEP, picks: car('米', '心', '米'), fill: 0.9, start: 0.8, every: 0.25, frames: 18 },
-  'flood-cao': { segs: DEEP_RAIN, picks: car('米', '艹', '米'), start: 2.5, every: 0.5, frames: 24 },
+  'rain-wave': { segs: RAIN, picks: car('cross', 'wave', 'cross'), start: 2, every: 0.7, frames: 18 },
+  'rain-cup': { segs: RAIN, picks: car('cross', 'cup', 'cross'), start: 2, every: 0.7, frames: 18 },
+  'water-box-cross': { segs: POOL, picks: car('cross', 'box', 'cross'), start: 1.5, every: 0.8, frames: 18 },
+  'water-box-square': { segs: POOL, picks: car('square', 'box', 'square'), start: 1.5, every: 0.8, frames: 18 },
+  'water-box-paddle': { segs: POOL, picks: car('paddle', 'box', 'paddle'), start: 1.5, every: 0.8, frames: 18 },
+  'water-hull-paddle': { segs: POOL, picks: car('paddle', 'hull', 'paddle'), start: 1.5, every: 0.8, frames: 18 },
+  'water-bar-cross': { segs: POOL, picks: car('cross', 'bar', 'cross'), start: 1.5, every: 0.8, frames: 18 },
+  'water-bar-paddle': { segs: POOL, picks: car('paddle', 'bar', 'paddle'), start: 1.5, every: 0.8, frames: 18 },
+  'water-wave-paddle': { segs: POOL, picks: car('paddle', 'wave', 'paddle'), start: 1.5, every: 0.8, frames: 18 },
+  'slosh-brake': { segs: FLAT, picks: car('paddle', 'bucket', 'paddle'), fill: 0.75, brake: 2.6, start: 1.6, every: 0.2, frames: 24 },
+  'spill-slope': { segs: STEEP, picks: car('paddle', 'bucket', 'paddle'), fill: 0.9, start: 0.8, every: 0.25, frames: 18 },
+  'flood-tray': { segs: DEEP_RAIN, picks: car('paddle', 'tray', 'paddle'), start: 2.5, every: 0.5, frames: 24 },
   // ---- 标定
   'calib-box-floats': { segs: TANK, picks: car('paddle', 'box', 'paddle'), drop: true, whole: true, start: 0, every: 1.2, frames: 18, calib: true },
   'calib-bar-sinks': { segs: TANK, picks: car('paddle', 'bar', 'paddle'), drop: true, whole: true, start: 0, every: 1.2, frames: 18, calib: true },

@@ -1,6 +1,6 @@
 // 车的材质（js/game/material.js）的性能：
 //   1) 生成贴图：每个零件第一次画时烤图集的耗时（比赛大小：每米 37.5 逻辑像素 × dpr 2，取尺寸档），
-//      合成的一笔画（几十到上百个短段）和几个汉字，车身、轮子各一遍；外加变大技能（轮子 ×1.7）和备车预览的尺寸
+//      合成的一笔画（几十到上百个短段）和全部预设零件，车身、轮子各一遍；外加变大装置（轮子 ×1.7）和备车预览的尺寸
 //   2) 每帧画一辆车（三个零件 + 阴影 + 连接件 + 螺栓 + 轮毂）的耗时，转着角度画 N 帧
 //   3) 比赛画面整帧 draw()：用 ui-test 的 harness 进比赛连画 N 帧（--game）
 //   node tools/material-perf.js [帧数] [--game]
@@ -10,7 +10,8 @@ const os = require('os');
 const { createCanvas } = require('@napi-rs/canvas');
 const material = require('../js/game/material.js');
 const hand = require('./hand-strokes.js');
-const { buildShape } = require('../js/core/shape.js');
+const { partShape } = require('../js/core/shape.js');
+const { wheelNames, bodyNames } = require('../js/core/presets.js');
 const C = require('../js/core/config.js');
 
 const N = +process.argv.find(a => /^\d+$/.test(a)) || 600;
@@ -24,7 +25,10 @@ const stat = a => {
 
 const parts = [];
 for (const name of hand.NAMES) for (const role of ['body', 'wheel']) parts.push({ name, role, shape: hand.make(name, role) });
-for (const ch of '口回十山飞龙赢囊') for (const role of ['body', 'wheel']) parts.push({ name: ch, role, shape: buildShape(ch, role) });
+for (const name of wheelNames) parts.push({ name, role: 'wheel', shape: partShape(name, 'wheel') });
+for (const name of bodyNames) parts.push({ name, role: 'body', shape: partShape(name, 'body') });
+// 名字是 hand-strokes.js 里的就用合成的一笔画，不然是预设零件
+const part = (name, role) => (hand.SHAPES[name] ? hand.make(name, role) : partShape(name, role));
 
 // 预热（第一次建画布、JIT）
 for (let i = 0; i < 3; i++) material.renderPart(factory, hand.make('circle', 'body', { seed: 99 + i }), 80, {});
@@ -43,7 +47,7 @@ function bakeAll(dens, label, filter) {
 console.log('== 生成贴图（换零件时一次）');
 const race = material.tier(K * DPR);
 bakeAll(race, '比赛大小（每米 ' + race.toFixed(1) + ' 像素）');
-bakeAll(material.tier(K * 1.7 * DPR), '变大技能的轮子（每米 ' + material.tier(K * 1.7 * DPR).toFixed(1) + ' 像素）', p => p.role === 'wheel');
+bakeAll(material.tier(K * 1.7 * DPR), '变大装置的轮子（每米 ' + material.tier(K * 1.7 * DPR).toFixed(1) + ' 像素）', p => p.role === 'wheel');
 bakeAll(material.tier(30 * DPR), '备车预览（每米 ' + material.tier(30 * DPR).toFixed(1) + ' 像素）');
 
 console.log('== 每帧画一辆车');
@@ -51,11 +55,9 @@ console.log('== 每帧画一辆车');
   const c = createCanvas(375 * DPR, 400 * DPR), ctx = c.getContext('2d');
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const cache = material.createCache({ createCanvas: factory });
-  const sets = [['circle', 'square', 'star'], ['spiral', 'heart', 'eight'], ['回', '山', '十']];
+  const sets = [['circle', 'square', 'star'], ['spiral', 'heart', 'eight'], ['paddle', 'boat', 'gear']];
   for (const [r, b, f] of sets) {
-    const rs = r.length > 1 ? hand.make(r, 'wheel') : buildShape(r, 'wheel');
-    const bs = b.length > 1 ? hand.make(b, 'body') : buildShape(b, 'body');
-    const fs = f.length > 1 ? hand.make(f, 'wheel') : buildShape(f, 'wheel');
+    const rs = part(r, 'wheel'), bs = part(b, 'body'), fs = part(f, 'wheel');
     const dens = material.tier(K * DPR);
     const er = cache.part(rs, dens), eb = cache.part(bs, dens), ef = cache.part(fs, dens);
     const times = [];

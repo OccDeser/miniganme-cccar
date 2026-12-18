@@ -9,14 +9,14 @@ const { harness, preload } = require('./ui-test.js');
 const { createCanvas } = require('@napi-rs/canvas');
 
 const car = (rear, body, front) => ({ rear, body, front });
-// 场景：路、三个字、拍的时机（车身 x 到了 at，或者时间到了 time）
+// 场景：路、三个零件（预设名）、拍的时机（车身 x 到了 at，或者时间到了 time）
 const SCENES = {
-  start: { segs: [{ t: 'flat', len: 30 }], picks: car('口', '山', '口'), time: 0.3 },
-  pit: { segs: [{ t: 'flat', len: 7 }, { t: 'pit', w: 2.4, d: 0.9 }, { t: 'flat', len: 4 }, { t: 'steps', n: 2, h: 0.6, w: 3 }, { t: 'flat', len: 20 }], picks: car('口', '山', '口'), at: 4.6 },
-  steps: { segs: [{ t: 'flat', len: 5 }, { t: 'pit', w: 3.2, d: 1.7 }, { t: 'flat', len: 3 }, { t: 'steps', n: 1, h: 1.3, w: 4 }, { t: 'flat', len: 20 }], picks: car('回', '口', '回'), at: 5.6 },
-  water: { segs: [{ t: 'flat', len: 6 }, { t: 'water', w: 22, d: 2.4 }, { t: 'flat', len: 20 }], picks: car('十', '口', '十'), at: 13 },
-  rain: { segs: [{ t: 'flat', len: 4 }, { t: 'flat', len: 24, rain: true, pickup: 'skill' }, { t: 'flat', len: 6, pickup: 'ball' }, { t: 'flat', len: 20 }], picks: car('口', '山', '口'), at: 9 },
-  finish: { segs: [{ t: 'flat', len: 6, pickup: 'swap' }, { t: 'flat', len: 8 }], picks: car('口', '山', '口'), at: 11.5 },
+  start: { segs: [{ t: 'flat', len: 30 }], picks: car('circle', 'wave', 'circle'), time: 0.3 },
+  pit: { segs: [{ t: 'flat', len: 7 }, { t: 'pit', w: 2.4, d: 0.9 }, { t: 'flat', len: 4 }, { t: 'steps', n: 2, h: 0.6, w: 3 }, { t: 'flat', len: 20 }], picks: car('circle', 'wave', 'circle'), at: 4.6 },
+  steps: { segs: [{ t: 'flat', len: 5 }, { t: 'pit', w: 3.2, d: 1.7 }, { t: 'flat', len: 3 }, { t: 'steps', n: 1, h: 1.3, w: 4 }, { t: 'flat', len: 20 }], picks: car('gear', 'box', 'gear'), at: 5.6 },
+  water: { segs: [{ t: 'flat', len: 6 }, { t: 'water', w: 22, d: 2.4 }, { t: 'flat', len: 20 }], picks: car('cross', 'box', 'cross'), at: 13 },
+  rain: { segs: [{ t: 'flat', len: 4 }, { t: 'flat', len: 24, rain: true, pickup: 'jump' }, { t: 'flat', len: 6, pickup: 'ball' }, { t: 'flat', len: 20 }], picks: car('circle', 'wave', 'circle'), at: 9 },
+  finish: { segs: [{ t: 'flat', len: 6, pickup: 'swap' }, { t: 'flat', len: 8 }], picks: car('circle', 'wave', 'circle'), at: 11.5 },
 };
 
 function shoot(T, chapter, sc) {
@@ -48,7 +48,7 @@ function main() {
   T.toScene('title', 2000);
   // 比赛里第一次遇到水、雨、道具箱的提示会挡画面：当作都看过了
   const tut = T.G.state.data.tut || (T.G.state.data.tut = {});
-  for (const k of ['box', 'water', 'rain', 'swap', 'ball', 'skill']) tut['h_' + k] = 1;
+  for (const k of ['box', 'water', 'rain', 'swap', 'ball', 'gadget']) tut['h_' + k] = 1;
   const themes = ['c1', 'c2', 'c3', 'c4'].map((k, i) => ({ k, ch: i })).filter(t => !only.length || only.includes(t.k));
   const names = Object.keys(SCENES);
   const D = 2, rows = [];

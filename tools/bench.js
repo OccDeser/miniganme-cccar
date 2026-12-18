@@ -2,13 +2,9 @@
 //   npx tsx --jitless tools/bench.js              全部
 //   npx tsx --jitless tools/bench.js physics      物理每帧：每关用 verify.js 记下的第一个解法开到终点，分开引擎 world.Step（含粒子水、雨）和我们自己的每步逻辑
 //   npx tsx --jitless tools/bench.js physics 2-5  只测这几关
-//   npx tsx --jitless tools/bench.js recog        识别一次（中档模拟笔迹）
-//   npx tsx --jitless tools/bench.js prepare      识别器启动预处理（全部字）
-//   npx tsx --jitless tools/bench.js shape        buildShape 首次构建一个字（车身、轮子）
+//   npx tsx --jitless tools/bench.js shape        fromStroke 首次构建一笔（车身、轮子）
 //   npx tsx --jitless tools/bench.js draw         比赛画面画一帧（用 tools/ui-test.js 的 harness 和 @napi-rs/canvas；画面层要换引擎重写，只作参考）
 // 不加 --jitless 就是电脑上有 JIT 的耗时。
-const glyphs = require('../js/core/glyphs.js');
-const { mulberry32 } = require('../js/core/rng.js');
 
 const now = () => Number(process.hrtime.bigint()) / 1e6;
 const jit = !process.execArgv.includes('--jitless');
@@ -48,50 +44,36 @@ function benchPhysics(only) {
   for (const p of per) console.log('  ' + p);
 }
 
-function benchPrepare() {
-  const { createRecognizer } = require('../js/core/recognizer.js');
-  const rec = createRecognizer(glyphs);
-  const t0 = now();
-  let calls = 0;
-  while (rec.prepare(12) < 1) calls++;   // 和加载画面一样每帧给 12ms
-  const ms = now() - t0;
-  console.log('识别器预处理', f2(ms) + 'ms', '（' + glyphs.count + ' 字，按每帧 12ms 约', calls + 1, '帧）');
-  return rec;
-}
-
-function benchRecog(rec) {
-  const { handwrite } = require('./handwriting.js');
-  const { pickChars, seedOf } = require('./rec-test.js');
-  if (!rec) { const { createRecognizer } = require('../js/core/recognizer.js'); rec = createRecognizer(glyphs); while (rec.prepare(1e9) < 1); }
-  const chars = pickChars(jit ? 300 : 60, 99);
-  const inputs = chars.map(i => handwrite(glyphs.strokes(i), 'medium', mulberry32(seedOf(i, 'bench'))));
-  rec.recognize(inputs[0]);
-  const times = [];
-  for (const S of inputs) { const t = now(); rec.recognize(S, 6); times.push(now() - t); }
-  times.sort((a, b) => a - b);
-  console.log('识别一次', f2(times.reduce((a, b) => a + b, 0) / times.length) + 'ms', '（中位', f2(times[times.length >> 1]) + 'ms，最慢', f2(times[times.length - 1]) + 'ms，', times.length, '次）');
-}
-
+// fromStroke 首次构建一笔（车身、轮子）：用 tools/hand-strokes.js 合成的手画笔画（带手抖），按画板的大小摆好
 function benchShape() {
-  const { buildShape } = require('../js/core/shape.js');
-  const r = mulberry32(5), list = [];
-  while (list.length < (jit ? 120 : 40)) { const c = glyphs.char(Math.floor(r() * glyphs.level1)); if (!list.includes(c) && !'口回田山十一'.includes(c)) list.push(c); }
-  let tb = 0, tw = 0, worst = 0;
-  for (const c of list) {
-    let t = now(); buildShape(c, 'body'); const d = now() - t; tb += d; worst = Math.max(worst, d);
-    t = now(); buildShape(c, 'wheel'); tw += now() - t;
+  const { fromStroke } = require('../js/core/shape.js');
+  const hand = require('./hand-strokes.js');
+  const list = [];
+  for (let i = 0; list.length < (jit ? 120 : 40); i++) list.push(hand.jitter(hand.SHAPES[hand.NAMES[i % hand.NAMES.length]](), 1, i + 1));
+  const wheelPts = P => P.map(([x, y]) => [x * 0.85, y * 0.85]);       // 轮子画板半边长 1 米
+  const bodyPts = P => P.map(([x, y]) => [x * 1.9, 0.8 + y * 0.9]);    // 车身画板 x ±2.1、y -0.7～2.3
+  let tb = 0, tw = 0, nb = 0, nw = 0, worst = 0;
+  for (const P of list) {
+    let t = now(); const b = fromStroke(bodyPts(P), 'body'), d = now() - t;
+    if (b) { tb += d; nb++; worst = Math.max(worst, d); }
+    t = now(); const w = fromStroke(wheelPts(P), 'wheel'), dw = now() - t;
+    if (w) { tw += dw; nw++; }
   }
-  console.log('buildShape 首次', '车身', f2(tb / list.length) + 'ms', '轮子', f2(tw / list.length) + 'ms', '（车身最慢', f2(worst) + 'ms，', list.length, '个字）');
+  console.log('fromStroke 首次', '车身', f2(tb / nb) + 'ms', '轮子', f2(tw / nw) + 'ms', '（车身最慢', f2(worst) + 'ms，', list.length, '笔）');
 }
 
 function benchDraw() {
-  const { harness, useTestLevel } = require('./ui-test.js');
+  const { harness, useTestLevel, HAND } = require('./ui-test.js');
   const log = console.log; console.log = () => {};
   const T = harness({ H: 812, out: require('path').join(require('os').tmpdir(), 'ccc-bench') });
   useTestLevel();
   T.toScene('title', 4000);
   T.tap(T.L().start); T.toScene('levels');
   T.tap(T.L().lv0); T.toScene('setup');
+  // 测试关开局三个零件都空着：画一个圈当后轮、一个槽当车身、一个齿轮当前轮
+  T.stroke(HAND.wheel);
+  T.tap(T.L().tabs.body); T.stroke(HAND.cup);
+  T.tap(T.L().tabs.front); T.stroke(HAND.gear);
   T.tap(T.L().go); T.toScene('play');
   console.log = log;
   T.step(30);
@@ -111,8 +93,5 @@ if (require.main === module) {
   console.log(jit ? '有 JIT' : '无 JIT（--jitless）', 'node', process.version);
   if (what === 'all' || what === 'physics') benchPhysics(process.argv.slice(3));
   if (what === 'all' || what === 'shape') benchShape();
-  let rec = null;
-  if (what === 'all' || what === 'prepare') rec = benchPrepare();
-  if (what === 'all' || what === 'recog') benchRecog(rec);
   if (what === 'all' || what === 'draw') benchDraw();
 }

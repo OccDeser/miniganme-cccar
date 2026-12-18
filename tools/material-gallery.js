@@ -1,14 +1,13 @@
 // 车的材质（白色工程原型，js/game/material.js）展示图。零件主要是玩家一笔画完的形状（这里用 hand-strokes.js 合成，带手抖），
-// 也留几个汉字。
+// 也放几个预设零件（js/core/presets.ts）。
 //   node tools/material-gallery.js [输出目录]        默认 shots/material
 // 输出：
-//   parts.png        合成的一笔画当车身、当轮子，外加几个汉字，比赛里的大小（每米 37.5 逻辑像素，dpr 2）
+//   parts.png        合成的一笔画和几个预设零件，各当车身、当轮子，比赛里的大小（每米 37.5 逻辑像素，dpr 2）
 //   parts-zoom.png   放大（每米 90 逻辑像素），看边缘、急弯、自交、螺栓、标记
 //   cars.png         几辆整车在 0°、35°、170°（比赛大小），光应该一直在左上
-//   cars-zoom.png    两辆整车放大，带物理碰撞盒（绿线）对照；变大技能的轮子；停在地面上的车
+//   cars-zoom.png    两辆整车放大，带物理碰撞盒（绿线）对照；变大装置的轮子；停在地面上的车
 //   spin.png         同一个轮子、车身转一圈（每 30°），亮边始终在左上
 //   thumbs.png       零件缩略图（drawPartThumb）：28、44、64、96 逻辑像素的框，平涂和材质两种
-//   ui-glyphs.png    界面里的汉字（glyph()）：保持能用
 //   trail.png        画板笔迹（白色技术笔），深底和浅底
 const fs = require('fs');
 const path = require('path');
@@ -20,17 +19,18 @@ const DPR = 2;
 const factory = (w, h) => createCanvas(Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(h)));
 const draw = require('../js/game/draw.js');
 draw.setInkCanvas(factory, DPR);
-const { glyph, drawShape, drawCar, drawPartThumb } = draw;
+const { drawShape, drawCar, drawPartThumb } = draw;
 const material = require('../js/game/material.js');
-const glyphs = require('../js/core/glyphs.js');
-const { buildShape } = require('../js/core/shape.js');
+const { partShape } = require('../js/core/shape.js');
+const { WHEELS, BODIES } = require('../js/core/presets.js');
 const C = require('../js/core/config.js');
 const hand = require('./hand-strokes.js');
 
 const NAMES = hand.NAMES;
-const CHARS = Array.from('口回十山飞龙赢');
-// 零件：'star' 这样的名字是合成的一笔画，单个汉字用 buildShape
-const part = (name, role, opt) => (hand.SHAPES[name] ? hand.make(name, role, opt) : buildShape(name, role));
+// 预设零件只画它本来的部位（轮子的预设画在下面一行，车身的画在上面一行）
+const PRESETS = ['paddle', 'gear', 'cross', 'boat', 'bucket', 'hull', 'slab'];
+// 零件：hand-strokes.js 里有的名字（'star'）是合成的一笔画，别的是预设零件
+const part = (name, role, opt) => (hand.SHAPES[name] ? hand.make(name, role, opt) : partShape(name, role));
 
 // 试车场的天色：上冷蓝灰、往下发暖（参考图 docs/art/ref-race.jpg），底下一截混凝土
 function page(w, h, ground) {
@@ -74,23 +74,24 @@ function car(ctx, bx, by, k, picks, angle, wheelAngle, opt) {
   }
 }
 
-// 1) 一笔画和汉字：车身、轮子（比赛大小）
+// 1) 一笔画和预设零件：车身、轮子（比赛大小）
 {
-  const k = 37.5, list = NAMES.concat(CHARS), cols = 9, cw = 120, chh = 118;
+  const k = 37.5, list = NAMES.concat(PRESETS), cols = 9, cw = 120, chh = 118;
   const rows = Math.ceil(list.length / cols);
   const { c, ctx } = page(cols * cw, rows * chh * 2 + 30);
   label(ctx, '车身（上）/ 轮子（下），每米 37.5 逻辑像素，dpr 2', 8, 6, 12);
   list.forEach((name, i) => {
     const x = (i % cols) * cw + cw / 2, y = 30 + Math.floor(i / cols) * chh * 2;
-    drawShape(ctx, part(name, 'body'), x, y + chh / 2, k, 0);
-    drawShape(ctx, part(name, 'wheel'), x, y + chh * 1.5, k, 0);
+    const hd = !!hand.SHAPES[name];
+    if (hd || BODIES[name]) drawShape(ctx, part(name, 'body'), x, y + chh / 2, k, 0);
+    if (hd || WHEELS[name]) drawShape(ctx, part(name, 'wheel'), x, y + chh * 1.5, k, 0);
     label(ctx, name, x - cw / 2 + 4, y + 2, 10, 'rgba(242,244,247,0.45)');
   });
   save(c, 'parts.png');
 }
 // 2) 放大
 {
-  const k = 90, list = ['circle', 'star', 'heart', 'spiral', 'eight', 'check', 'cup', 'zigzag', 'bolt', 'triangle', '回', '飞'], cw = 270;
+  const k = 90, list = ['circle', 'star', 'heart', 'spiral', 'eight', 'check', 'cup', 'zigzag', 'bolt', 'triangle', 'paddle', 'boat'], cw = 270;
   const { c, ctx } = page(cw * 6, cw * 2);
   list.forEach((name, i) => {
     const x = (i % 6) * cw + cw / 2, y = Math.floor(i / 6) * cw + cw / 2, wheel = i % 3 === 1;
@@ -102,7 +103,7 @@ function car(ctx, bx, by, k, picks, angle, wheelAngle, opt) {
 const SETS = [
   { rear: 'circle', body: 'square', front: 'star' }, { rear: 'spiral', body: 'cup', front: 'circle' },
   { rear: 'triangle', body: 'heart', front: 'eight' }, { rear: 'zigzag', body: 'arch', front: 'check' },
-  { rear: '回', body: '口', front: '十' }, { rear: 'circle', body: 'line', front: 'circle' },
+  { rear: 'paddle', body: 'boat', front: 'gear' }, { rear: 'circle', body: 'line', front: 'circle' },
 ];
 {
   const k = 37.5, A = [0, 35, 170], cw = 230, rh = 190;
@@ -115,7 +116,7 @@ const SETS = [
   }));
   save(c, 'cars.png');
 }
-// 4) 放大的整车，带物理对照；变大技能；停在地上
+// 4) 放大的整车，带物理对照；变大装置；停在地上
 {
   const { c, ctx } = page(1200, 900, 60);
   const gy = 840;
@@ -125,7 +126,7 @@ const SETS = [
   const k = 37.5;
   const grow = { rear: 'circle', body: 'cup', front: 'star' };
   car(ctx, 300, gy - (C.WHEEL_RADIUS * 1.7 - part(grow.body, 'body').axleY) * k, k, grow, 0, 0.3, { grow: 1.7 });
-  label(ctx, '变大技能：轮子 ×1.7', 230, gy + 8, 12);
+  label(ctx, '变大装置：轮子 ×1.7', 230, gy + 8, 12);
   car(ctx, 800, gy - (C.WHEEL_RADIUS - part(SETS[1].body, 'body').axleY) * k, k, SETS[1], 0, 0.6);
   label(ctx, '比赛大小，在地面上', 730, gy + 8, 12);
   save(c, 'cars-zoom.png');
@@ -146,7 +147,7 @@ const SETS = [
   const c = createCanvas(W * DPR, 560 * DPR), ctx = c.getContext('2d');
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#151B26'; ctx.fillRect(0, 0, W, 560);
-  const list = ['circle', 'star', 'cup', 'spiral', 'eight', 'zigzag', 'heart', 'check', '回', '龙'];
+  const list = ['circle', 'star', 'cup', 'spiral', 'eight', 'zigzag', 'heart', 'check', 'boat', 'paddle'];
   let y = 10;
   sizes.forEach(sz => {
     list.forEach((name, i) => {
@@ -164,19 +165,7 @@ const SETS = [
   });
   save(c, 'thumbs.png');
 }
-// 7) 界面里的汉字（保持能用）
-{
-  const W = 900;
-  const c = createCanvas(W * DPR, 300 * DPR), ctx = c.getContext('2d');
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = '#151B26'; ctx.fillRect(0, 0, W, 300);
-  const list = Array.from('口回十田山人飞水速龙心赢囊永');
-  list.forEach((ch, i) => glyph(ctx, glyphs.strokesOf(ch), 40 + i * 60, 50, 56, '#F2F4F7', 56 * 0.09));
-  list.forEach((ch, i) => glyph(ctx, glyphs.strokesOf(ch), 24 + i * 36, 130, 30, '#F2C230', Math.max(3, 30 * 0.09)));
-  list.slice(0, 6).forEach((ch, i) => glyph(ctx, glyphs.strokesOf(ch), 80 + i * 150, 230, 120, '#F2F4F7', 120 * 0.09));
-  save(c, 'ui-glyphs.png');
-}
-// 8) 画板笔迹：合成的一笔画当成手指的采样点
+// 7) 画板笔迹：合成的一笔画当成手指的采样点
 {
   const W = 900, H = 330;
   const c = createCanvas(W * DPR, H * DPR), ctx = c.getContext('2d');

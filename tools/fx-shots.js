@@ -106,13 +106,13 @@ function place(R, x, wy, motor) {
 const POOL = [{ t: 'flat', len: 12 }, { t: 'water', w: 22, d: 2.4 }, { t: 'flat', len: 30 }];
 const WATER = {
   // 静水：车停在池底（关了马达），水静了 4 秒
-  still: { segs: POOL, picks: car('十', '口', '十'), go(R) { R.step(5); const p = R.s.terrain.pools[0]; place(R, (p.x0 + p.x1) / 2 - 3, p.bottom + 0.9, false); R.step(240); } },
+  still: { segs: POOL, picks: car('cross', 'box', 'cross'), go(R) { R.step(5); const p = R.s.terrain.pools[0]; place(R, (p.x0 + p.x1) / 2 - 3, p.bottom + 0.9, false); R.step(240); } },
   // 涉水：方箱车 + 桨轮在池子中间划
   wade: { segs: POOL, picks: car('paddle', 'box', 'paddle'), go(R) { until(R, () => X(R) > 19, 60 * 30); } },
   // 落水：车从水面上 2.5 米掉进去，砸到水面 0.2 秒后
   drop: { segs: POOL, picks: car('paddle', 'box', 'paddle'), go(R) { R.step(5); place(R, 6, 1.2, false); R.step(150); const p = R.s.terrain.pools[0]; place(R, (p.x0 + p.x1) / 2, p.level + 2.5, false); until(R, () => R.s.phys.car.body.b.GetPosition().y < p.level + 0.2, 120); R.step(12); } },
   // 喷淋雨：凹形车身接雨
-  rain: { segs: [{ t: 'flat', len: 6 }, { t: 'flat', len: 30, rain: true }, { t: 'flat', len: 20 }], picks: car('十', '凹', '十'), go(R) { until(R, () => X(R) > 15, 60 * 20); } },
+  rain: { segs: [{ t: 'flat', len: 6 }, { t: 'flat', len: 30, rain: true }, { t: 'flat', len: 20 }], picks: car('cross', 'cup', 'cross'), go(R) { until(R, () => X(R) > 15, 60 * 20); } },
   // 车里的水：杯形车身倒满八成，在平地上跑
   cup: { segs: [{ t: 'flat', len: 60 }], picks: car('paddle', 'cup', 'paddle'), go(R) { R.step(5); R.s.phys.pour(0.85); R.step(200); } },
   // 深水池（30 米宽、6.5 米深）：屏幕里九百来个粒子，量耗时用
@@ -173,13 +173,13 @@ function bench() {
 // ---------------------------------------------------------------- 装置和球
 const FLAT = [{ t: 'flat', len: 80 }];
 const GADGETS = {
-  jump: { segs: FLAT, picks: car('十', '口', '十'), at: 0.18, use: 'jump' },
-  float: { segs: POOL, picks: car('十', '口', '十'), at: 4.5, use: 'float', go(R) { until(R, () => X(R) > 11.5, 60 * 10); } },
-  steady: { segs: FLAT, picks: car('十', '山', '十'), at: 1.0, use: 'steady' },
-  fly: { segs: FLAT, picks: car('十', '口', '十'), at: 1.1, use: 'fly' },
-  dash: { segs: FLAT, picks: car('十', '口', '十'), at: 1.2, use: 'dash' },
-  grow: { segs: FLAT, picks: car('十', '口', '十'), at: 1.6, use: 'grow' },
-  ball: { segs: [{ t: 'flat', len: 10 }, { t: 'hills', len: 30, amp: 0.6, n: 3 }, { t: 'flat', len: 30 }], picks: car('十', '口', '十'), at: 2.0, use: 'ball' },
+  jump: { segs: FLAT, picks: car('cross', 'box', 'cross'), at: 0.18, use: 'jump' },
+  float: { segs: POOL, picks: car('cross', 'box', 'cross'), at: 4.5, use: 'float', go(R) { until(R, () => X(R) > 11.5, 60 * 10); } },
+  steady: { segs: FLAT, picks: car('cross', 'wave', 'cross'), at: 1.0, use: 'steady' },
+  fly: { segs: FLAT, picks: car('cross', 'box', 'cross'), at: 1.1, use: 'fly' },
+  dash: { segs: FLAT, picks: car('cross', 'box', 'cross'), at: 1.2, use: 'dash' },
+  grow: { segs: FLAT, picks: car('cross', 'box', 'cross'), at: 1.6, use: 'grow' },
+  ball: { segs: [{ t: 'flat', len: 10 }, { t: 'hills', len: 30, amp: 0.6, n: 3 }, { t: 'flat', len: 30 }], picks: car('cross', 'box', 'cross'), at: 2.0, use: 'ball' },
 };
 function shootGadgets(out, only) {
   const names = only.length ? only : Object.keys(GADGETS), all = [];
@@ -203,7 +203,7 @@ function shootGadgets(out, only) {
 // 一段路上摆几个机关，事件用 wv.propEvent 直接发（位置从 phys.props() 里按 id 找）；每种事件拍 4 帧（0.05、0.2、0.4、0.7 秒）
 const PROP_SCENE = {
   segs: [{ t: 'flat', len: 14 }, { t: 'pit', w: 5, d: 2.2 }, { t: 'flat', len: 12 }, { t: 'water', w: 26, d: 2.6, slope: 1 }, { t: 'flat', len: 80 }],
-  picks: car('十', '口', '十'),
+  picks: car('cross', 'box', 'cross'),
   props: [
     { type: 'weighbridge', id: 'wb', x: 4, need: 3 },
     { type: 'plankbridge', id: 'pb', x: 14, span: 5 },

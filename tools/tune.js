@@ -3,7 +3,7 @@
 //   npx tsx tools/tune.js 1-3 quick            小池（5 × 6），迭代时用
 //   npx tsx tools/tune.js 3-2 full "8:ball"    每个组合都按这个道具脚本跑（脚本格式见 sim.js）
 //   npx tsx tools/tune.js 5                    也可以用总序号（从 0 开始）
-// 前后轮用同一个字。
+// 前后轮用同一种。
 const { run } = require('./sim.js');
 const { LEVELS } = require('../js/core/session.js');
 

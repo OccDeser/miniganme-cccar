@@ -1,13 +1,12 @@
-// 把一个字变成物理形状。只看字形：
-//   segs   每一笔拆成的直线段（碰撞体）
-//   cells  把字框切成小格：实心（笔画）、封闭（被笔画围住，水进不去）、凹槽（开口朝上，能盛水）
-// 质量、气舱、凹槽面积、重心从这些数据算，和字的意思无关。物理夹具（physics.ts）用 segs，浮沉估算（traits.ts）用格子和 segs。
-import glyphs = require('./glyphs');
+// 把一笔画（玩家画的或预设零件）变成物理形状。只看形状：
+//   segs   这一笔简化成的直线段（碰撞体）
+//   cells  把外框切成小格：实心（笔画）、封闭（被笔画围住，水进不去）、凹槽（开口朝上，能盛水）
+// 质量、气舱、凹槽面积、重心从这些数据算。物理夹具（physics.ts）用 segs，浮沉估算（traits.ts）用格子和 segs。
 import C = require('./config');
 import { preset } from './presets';
 import type { PartSpec, Pt, Seg, Shape, ShapeRole } from './types';
 
-// 道格拉斯-普克简化。simplify、rectify 也给界面画字用（界面里的字和车的零件是同一套几何笔画）
+// 道格拉斯-普克简化。画板存零件时也用它（parts.js 的 strokeSpec）
 export function simplify(p: Pt[], eps: number): Pt[] {
   if (p.length < 3) return p;
   const a = p[0], b = p[p.length - 1];
@@ -92,168 +91,7 @@ function classify(segs: Seg[], th: number, cs: number, x0: number, y0: number, n
   return kind;
 }
 
-// 字形规整：字库是楷体，横往右上斜、竖带弧、起笔收笔带小钩。车是“工程原型”，笔画要像机加的型材：
-// 去掉起收笔的小钩（主笔顺着自己的方向补回长度）→ 合并几乎共线的相邻段 → 接近水平/竖直的段拉正 →
-// 相近的横（y）、相近的竖（x）对齐成一条 → 端点离别的段近的，延长/截到那条线上（拐角闭合、丁字接严）。
-// segs 是 [x0,y0,x1,y1]（米），size 是字形大小（车身长边 / 轮子直径）。返回新的 segs。
-const DIR_H = 1, DIR_V = 2;
-// 规整时的一段：a、b 是折线 l 上相邻的两个顶点（同一个数组，改它就是改折线），d 是方向（横、竖或都不是 0）
-interface Edge { a: Pt; b: Pt; l: Pt[]; d: number }
-// 端点要吸附到哪儿：[横/竖线, 1 改 y / 0 改 x] 或 [null, 斜线上最近的点 x, y]
-type Snap = [Edge, 0 | 1] | [null, number, number];
-export function rectify(segs: Seg[], size: number): Seg[] {
-  const tol = Math.sin(16 * Math.PI / 180);
-  const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  // segs → 折线（首尾相接的段拼回去）
-  const lines: Pt[][] = [];
-  let cur: Pt[] | null = null;
-  for (const s of segs) {
-    if (cur) {
-      const l = cur[cur.length - 1];
-      if (Math.abs(l[0] - s[0]) < 1e-9 && Math.abs(l[1] - s[1]) < 1e-9) { cur.push([s[2], s[3]]); continue; }
-    }
-    cur = [[s[0], s[1]], [s[2], s[3]]];
-    lines.push(cur);
-  }
-  // 1) 起收笔的小钩
-  const hook = size * 0.09;
-  const trim = (l: Pt[]) => {
-    const orig = l[0].slice();
-    let cut = false;
-    while (l.length > 2 && len(l[0], l[1]) < hook) { l.shift(); cut = true; }
-    if (!cut) return;
-    const a = l[0], b = l[1], L = len(a, b) || 1, dx = (b[0] - a[0]) / L, dy = (b[1] - a[1]) / L;
-    const p = Math.max(0, (a[0] - orig[0]) * dx + (a[1] - orig[1]) * dy);
-    a[0] -= dx * p; a[1] -= dy * p;
-  };
-  for (const l of lines) { trim(l); l.reverse(); trim(l); l.reverse(); }
-  // 2) 几乎共线的相邻段
-  for (const l of lines) for (let i = 1; i < l.length - 1;) {
-    const a = l[i - 1], b = l[i], c = l[i + 1];
-    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
-    if (Math.abs(Math.atan2(Math.sin(a2 - a1), Math.cos(a2 - a1))) < 0.35) l.splice(i, 1); else i++;
-  }
-  // 3) 拉正（同一折线里相邻顶点共享：横改 y、竖改 x，互不冲突）
-  for (let it = 0; it < 3; it++) for (const l of lines) for (let i = 1; i < l.length; i++) {
-    const a = l[i - 1], b = l[i], L = len(a, b) || 1;
-    if (Math.abs(b[1] - a[1]) / L < tol) { const y = (a[1] + b[1]) / 2; a[1] = b[1] = y; }
-    else if (Math.abs(b[0] - a[0]) / L < tol) { const x = (a[0] + b[0]) / 2; a[0] = b[0] = x; }
-  }
-  const dirOf = (a: Pt, b: Pt) => (a[1] === b[1] && a[0] !== b[0] ? DIR_H : a[0] === b[0] && a[1] !== b[1] ? DIR_V : 0);
-  const list = () => {
-    const o: Edge[] = [];
-    for (const l of lines) for (let i = 1; i < l.length; i++) o.push({ a: l[i - 1], b: l[i], l, d: dirOf(l[i - 1], l[i]) });
-    return o;
-  };
-  // 4) 跨笔画对齐
-  const cluster = (axis: 0 | 1, d: number) => {
-    const items = list().filter(t => t.d === d).sort((p, q) => p.a[axis] - q.a[axis]);
-    let g: Edge[] = [];
-    const flush = () => {
-      if (!g.length) return;
-      const v = g.reduce((t, x) => t + x.a[axis], 0) / g.length;
-      for (const x of g) x.a[axis] = x.b[axis] = v;
-      g = [];
-    };
-    for (const t of items) { if (g.length && t.a[axis] - g[g.length - 1].a[axis] > size * 0.06) flush(); g.push(t); }
-    flush();
-  };
-  cluster(1, DIR_H); cluster(0, DIR_V);
-  // 5) 拐角闭合、丁字吸附
-  const near = size * 0.12;
-  const isEnd = (p: Pt, l: Pt[]) => p === l[0] || p === l[l.length - 1];
-  const extendTo = (t: Edge, v: number) => {   // 横/竖线在拐角处不够长就拉长（只动它自己的端点）
-    const ax = t.d === DIR_H ? 0 : 1;
-    const lo = t.a[ax] < t.b[ax] ? t.a : t.b, hi = lo === t.a ? t.b : t.a;
-    if (v < lo[ax] && isEnd(lo, t.l)) lo[ax] = v;
-    if (v > hi[ax] && isEnd(hi, t.l)) hi[ax] = v;
-  };
-  for (let it = 0; it < 2; it++) {
-    const all = list();
-    for (const s of all) for (const e of [s.a, s.b]) {
-      if (!isEnd(e, s.l)) continue;
-      let best: Snap | null = null, bd = near;
-      for (const t of all) {
-        if (t.l === s.l) continue;
-        if (s.d === DIR_V && t.d === DIR_H) {
-          const d = Math.abs(e[1] - t.a[1]);
-          if (e[0] >= Math.min(t.a[0], t.b[0]) - near && e[0] <= Math.max(t.a[0], t.b[0]) + near && d < bd) { bd = d; best = [t, 1]; }
-        } else if (s.d === DIR_H && t.d === DIR_V) {
-          const d = Math.abs(e[0] - t.a[0]);
-          if (e[1] >= Math.min(t.a[1], t.b[1]) - near && e[1] <= Math.max(t.a[1], t.b[1]) + near && d < bd) { bd = d; best = [t, 0]; }
-        } else {
-          const dx = t.b[0] - t.a[0], dy = t.b[1] - t.a[1], L2 = dx * dx + dy * dy || 1;
-          const u = Math.max(0, Math.min(1, ((e[0] - t.a[0]) * dx + (e[1] - t.a[1]) * dy) / L2));
-          const px = t.a[0] + dx * u, py = t.a[1] + dy * u, d = Math.hypot(e[0] - px, e[1] - py);
-          if (d < bd * 0.6) { bd = d / 0.6; best = [null, px, py]; }
-        }
-      }
-      if (!best) continue;
-      if (best[0] && best[1] === 1) { e[1] = best[0].a[1]; extendTo(best[0], e[0]); }
-      else if (best[0]) { e[0] = best[0].a[0]; extendTo(best[0], e[1]); }
-      else { e[0] = best[1]; e[1] = best[2]; }
-    }
-  }
-  const out: Seg[] = [];
-  for (const l of lines) for (let i = 1; i < l.length; i++) if (len(l[i - 1], l[i]) > 1e-4) out.push([l[i - 1][0], l[i - 1][1], l[i][0], l[i][1]]);
-  return out;
-}
-
-const cache = new Map<string, Shape>();
-
-// role: 'wheel' 或 'body'。字库里没有这个字返回 null
-export function buildShape(ch: string, role: ShapeRole): Shape | null {
-  const key = ch + role;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const raw = glyphs.strokesOf(ch) as Pt[][] | null;   // 笔画：[[x, y], ...]，0–1024、y 向下
-  if (!raw) return null;
-  const wheel = role === 'wheel';
-  let th = wheel ? C.WHEEL_HALF_THICK : C.BODY_HALF_THICK;
-
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const s of raw) for (const [x, y] of s) {
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-  }
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  let scale: number;
-  if (wheel) {
-    // 轮子：最远的笔画点到中心 = 轮半径，所有字一样大
-    let m = 0;
-    for (const s of raw) for (const [x, y] of s) m = Math.max(m, Math.hypot(x - cx, y - cy));
-    scale = C.WHEEL_RADIUS / (m || 1);
-  } else {
-    // 车身：长边 = 车身尺寸
-    scale = C.BODY_SIZE / (Math.max(x1 - x0, y1 - y0) || 1);
-  }
-  const strokes = raw.map(s => s.map(([x, y]): Pt => [(x - cx) * scale, -(y - cy) * scale]));
-
-  // 拆成线段；太复杂的字逐步放宽简化，控制碰撞体数量
-  let segs: Seg[] = [], eps = 0.03;
-  for (let tries = 0; tries < 6; tries++) {
-    segs = [];
-    for (const s of strokes) {
-      const r = simplify(s, eps);
-      for (let i = 1; i < r.length; i++) {
-        if (Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]) > 0.02) segs.push([r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]]);
-      }
-      if (r.length === 2 && Math.hypot(r[1][0] - r[0][0], r[1][1] - r[0][1]) <= 0.02) segs.push([r[0][0] - 0.03, r[0][1], r[0][0] + 0.03, r[0][1]]); // 点
-    }
-    if (segs.length <= C.MAX_SEGMENTS) break;
-    eps *= 1.6;
-  }
-  // 规整成几何笔画，再按复杂度加粗
-  const nRaw = segs.length;
-  segs = rectify(segs, wheel ? C.WHEEL_RADIUS * 2 : C.BODY_SIZE);
-  th *= Math.max(C.THICK_MIN, Math.min(C.THICK_MAX, C.THICK_MAX + 0.3 - C.THICK_SLOPE * nRaw));
-
-  const shape = finish(segs, th, role, { char: ch, strokes, axleY: wheel ? 0 : null });
-  cache.set(key, shape);
-  return shape;
-}
-
-
-// ---------------------------------------------------------------- 共用：线段 → 物理形状
+// ---------------------------------------------------------------- 线段 → 物理形状
 
 // 笔画盖住的面积（并集）和密封气舱的面积：在细网格（INK_CELL）上数离某一段不到半宽 th 的格子（每段只查它外接框里的格子，
 // 已经盖住的跳过），再从网格四边往里泛洪，外面的水够不到的空格就是气舱。质量、浮沉预估都用这两个数
@@ -298,8 +136,8 @@ export function inkAndAir(segs: Seg[], th: number): { ink: number; air: number }
   }
   return { ink: n * h * h, air: (nx * ny - n - out) * h * h };
 }
-// segs 局部坐标（米，y 向上），th 半宽。extra：char、strokes、axleY（车身轮轴高度，null = 车身底边）、points、closed
-interface FinishExtra { char?: string; id?: string; strokes: Pt[][]; points?: Pt[]; closed?: boolean; axleY: number | null }
+// segs 局部坐标（米，y 向上），th 半宽。extra：id、strokes、points、closed、axleY（轮轴在局部坐标里的高度）
+interface FinishExtra { id: string; strokes: Pt[][]; points: Pt[]; closed: boolean; axleY: number }
 function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): Shape {
   const wheel = role === 'wheel';
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, reach = 0;
@@ -335,7 +173,7 @@ function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): S
   }
   const fine = inkAndAir(segs, th), area = fine.ink;
   const shape: Shape = Object.assign({
-    char: null as string | null, role, th, strokes: [] as Pt[][], segs,
+    role, th, segs,
     bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
     cells: { x: Float32Array.from(cellsX), y: Float32Array.from(cellsY), kind: Uint8Array.from(cellsK), n: cellsK.length },
     cellArea: cs * cs,
@@ -349,7 +187,6 @@ function finish(segs: Seg[], th: number, role: ShapeRole, extra: FinishExtra): S
     reach,                                    // 离局部原点（轮子是轮轴）最远的距离，含笔画半宽
     centroid: { x: mx / (len || 1), y: my / (len || 1) },
   }, extra, {
-    axleY: extra.axleY == null ? (wheel ? 0 : by0 + th - C.BODY_LIFT) : extra.axleY,   // 字形车身：轮轴在车身底边（往下 BODY_LIFT）
     airArea: fine.air,                        // 密封气舱的面积（细网格算的，比 cells 里的封闭格准）
   });
   return shape;
@@ -384,6 +221,8 @@ function smoothPts(p: Pt[], closed: boolean, passes: number): Pt[] {
   }
   return p;
 }
+// 同一笔（点列 + 部位）只算一次
+const cache = new Map<string, Shape>();
 function strokeKey(points: Pt[], role: ShapeRole): string {
   let h = 2166136261 ^ points.length;
   for (const p of points) { h = Math.imul(h ^ Math.round(p[0] * 1000), 16777619); h = Math.imul(h ^ Math.round(p[1] * 1000), 16777619); }
@@ -433,11 +272,10 @@ export function fromStroke(points: Pt[] | null | undefined, role: ShapeRole): Sh
   return shape;
 }
 
-// 零件说明 → 形状：一笔画 { pts: [[x, y], ...] }、预设名（'circle'、'box'，见 presets.ts）或字（旧的玩法和工具用）
+// 零件说明 → 形状：一笔画 { pts: [[x, y], ...] } 或预设名（'circle'、'box'，见 presets.ts）。
+// 认不出的（旧存档、旧关卡里的字）返回 null
 export function partShape(spec: PartSpec | null | undefined, role: ShapeRole): Shape | null {
+  if (typeof spec === 'string') spec = /^[a-z]/.test(spec) ? preset(spec, role) : null;
   if (!spec) return null;
-  if (typeof spec === 'string' && /^[a-z]/.test(spec)) spec = preset(spec, role);
-  if (!spec) return null;
-  if (typeof spec === 'string') return buildShape(spec, role);
   return fromStroke(spec.pts, role);
 }

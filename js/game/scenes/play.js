@@ -32,10 +32,6 @@ const PROP_FX = {
   tankFull: { toast: '水箱满了', sfx: 'fill' },
 };
 
-// 旧关卡、无尽之路里的“技能”道具（items.skill、pickup: 'skill'，没写是哪种装置）：按位置挑一种装置换上，
-// 不然捡到了也用不了。关卡都改成写装置种类（gadgets、pickup: 'jump'）以后这里就用不到了
-const legacyGadget = x => ORDER[Math.floor(Math.max(0, x) / 7) % ORDER.length];
-
 module.exports = function createPlay(G) {
   let session = null, wv = null, run = null, level = -1, def = null, picks = null, stats = null;
   let selected = 'body', swapAnim = 0, resultDelay = 0, bottomGrad = null, gradKey = '', intro = 0;
@@ -131,9 +127,7 @@ module.exports = function createPlay(G) {
         stats = P.carStats(s.parts);
         G.toast(ROLE_NAME[e.role] + '换好了', 1.2); G.vibrate(); G.sfx('swap');
       } else if (e.type === 'pickup') {
-        let gadget = e.gadget;
-        if (!gadget && e.item === 'skill' && s.items.skill > 0) { gadget = legacyGadget(s.phys.x()); s.items.skill--; s.gadgets[gadget]++; }
-        G.toast('捡到「' + (gadget ? SKILLS[gadget].name : ITEM_LABEL[e.item]) + '」', 1.4);
+        G.toast('捡到「' + (e.gadget ? SKILLS[e.gadget].name : ITEM_LABEL[e.item]) + '」', 1.4);
         const p = carP(); wv.puff(p.x, p.y + 1, COLOR.accent); G.vibrate(); G.sfx('pickup');
       } else if (e.type === 'effect') {
         G.toast(e.kind === 'ball' ? '套上球了' : SKILLS[e.kind].name + '！', 1.2); G.vibrate(true);
@@ -163,7 +157,6 @@ module.exports = function createPlay(G) {
       run = runOf(args); level = run.level; def = run.def;
       picks = P.normSetup(Object.assign({}, def.start, args.picks));
       session = createSession(run.endless ? def : level, picks);
-      for (; session.items.skill > 0; session.items.skill--) session.gadgets[legacyGadget(0)]++;
       stats = P.carStats(session.parts);
       wv = createWorldView(G);
       selected = 'body'; swapAnim = 0; resultDelay = 0; intro = 0; gadgetKinds = []; propLast = {};
