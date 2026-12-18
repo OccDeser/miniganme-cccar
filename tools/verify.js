@@ -43,7 +43,7 @@ const SOL = {
   '2-1': { focus: '浅水：车身不沾水', sols: [['big/box', '', 3], ['circle/bar', '', 3]], traps: [['circle/box', '', 'no3', 'wet'], ['paddle/box', '', 'no3', 'wet']] },
   '2-2': {
     focus: '深水：要浮又要划',
-    sols: [['paddle/hull', '', 3], ['hook/box', '', 3], ['circle/box', '9:swap:front:paddle', 1]],   // 重画后轮也过得去，但常翘头翻车（26 个种子里一半）
+    sols: [['paddle/hull', '', 3], ['hook/box', '', 3], ['circle/box', '9:swap:front:paddle', 2]],   // 重画后轮也过得去，但常翘头翻车（26 局里 18 局）
     traps: [['circle/box', '', 'fail', 'x<30'], ['small/bar', '', 'fail', 'x<30']],
   },
   '2-3': {
@@ -59,7 +59,8 @@ const SOL = {
   },
   '2-5': {
     focus: '雨后深水：开口车身接满水就沉',
-    sols: [['hook/box', '', 3]],
+    // hook/box 也是三星解法，但 50 局里有 1～2 局在入水坡脚下被后轮的反扭矩掀得竖起来（桨轮车在深水里的老问题）
+    sols: [['paddle/hull', '', 3], ['hook/box', '', 3]],
     traps: [['paddle/cup', '', 'fail', 'x<50 kg>5']],
   },
   '2-6': {

@@ -146,9 +146,9 @@ const CHAPTERS: Chapter[] = [
         targetTime: 13, star3: '车身不沾水', star3Rule: { dry: true }, timeLimit: 45,
         segments: [
           { t: 'flat', len: 12 },
-          { t: 'water', w: 8, d: 0.6 },
+          { t: 'water', w: 8, d: 0.68 },
           { t: 'flat', len: 8 },
-          { t: 'water', w: 9, d: 0.6 },
+          { t: 'water', w: 9, d: 0.68 },
           { t: 'flat', len: 12 },
         ],
       }),
@@ -168,7 +168,7 @@ const CHAPTERS: Chapter[] = [
         name: '拦网',
         tip: '浮在水面上的车会被拦网挡住，得沉到水底从网下面钻过去——网下面只剩一米多高',
         start: car('paddle/hull'), items: {},
-        targetTime: 24, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 60,
+        targetTime: 18, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 60,
         segments: [
           { t: 'flat', len: 12 },
           { t: 'water', w: 16, d: 2.5, slope: 3 },

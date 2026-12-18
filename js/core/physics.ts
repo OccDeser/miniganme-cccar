@@ -138,8 +138,13 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
 
   // 水池格栅：一根根短横条，也是地面的夹具。每根只有上表面一条单面边：轮子从上面压着走；
   // 桨轮、星轮的辐条从缝里伸下去以后，从下面转上来会穿过横条，不会卡死在格栅里（实心横条会卡）
+  // 两头的“幽灵顶点”往横条下面折 GRATE_CORNER 度：轮子跨在缝上时，两边横条的端角托得住它（端角上的接触方向偏得不多）。
+  // 幽灵顶点和横条共线时，端角上的接触全被当成“相邻的边”扔掉，慢慢压到缝上的轮子会陷进缝里、空转着卡住；
+  // 折成直角又太多：轮缘是一圈小方块，端角卡进方块之间的缝里，像齿条卡住齿轮，轮子转不动
   for (const pool of terrain.pools) for (const [x0, y0, x1, y1] of pool.grate) {
-    const shape = new b2EdgeShape().SetOneSided({ x: 2 * x1 - x0, y: 2 * y1 - y0 }, { x: x1, y: y1 }, { x: x0, y: y0 }, { x: 2 * x0 - x1, y: 2 * y0 - y1 });
+    const len = Math.hypot(x1 - x0, y1 - y0), tx = (x1 - x0) / len, ty = (y1 - y0) / len;   // 横条方向（往右），朝上的法线是 (-ty, tx)
+    const c = Math.cos(C.GRATE_CORNER * Math.PI / 180), s = Math.sin(C.GRATE_CORNER * Math.PI / 180);
+    const shape = new b2EdgeShape().SetOneSided({ x: x1 + tx * c + ty * s, y: y1 + ty * c - tx * s }, { x: x1, y: y1 }, { x: x0, y: y0 }, { x: x0 - tx * c + ty * s, y: y0 - ty * c - tx * s });
     ground.CreateFixture({ shape, friction: C.GROUND_FRICTION });
   }
 
