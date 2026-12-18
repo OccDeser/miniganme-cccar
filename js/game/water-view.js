@@ -14,7 +14,8 @@
 //            solids(ctx, x0, y0, x1, y1) 把世界里这个范围的刚体（车、浮箱……）的形状加成 ctx 的子路径（屏幕坐标），加了返回真：
 //            泡在水里的部分也算水（不然粒子盖不满笔画，笔画从水里透出白边），
 //            part 'held' 只画车里的水（world-view 在车身笔画之前画，笔画盖在水上）、'rest' 只画别的、不给全画，
-//            prep prepare() 的结果（不给就现分），prof 给一个对象就把各步的耗时（毫秒）累加进去（工具用） }
+//            prep prepare() 的结果（不给就现分），prof 给一个对象就把各步的耗时（毫秒）累加进去（工具用），
+//            splash、splashes、now 落地的水花（fluid.ts 的 feed：[x, y, 时刻]×splashes，now 同一个钟的现在，秒） }
 // 做法（不用 ctx.filter，不读像素）：
 //   1. 分类：粒子按 2.6r 见方的格子分桶，挨着的（2.6r 以内）连成一团（并查集）。不到 MIN_BODY 粒的、跑得快又孤零零的是水滴；
 //      不到 BIG 粒、整团在飞的小团（溅起来的水花）也画成水珠；别的都是水体（水池、车里的水、地上的积水），水体里头顶上
@@ -27,7 +28,8 @@
 //   3. 上色：渐变跟着水面折线走（每两列之间一段竖向错切的渐变，等色线和水面平行），水面附近浅、半透明，往下 DEEP 米
 //      渐渐变成深水色、更不透；一次 source-in 贴到 M 上；F 涂白水色叠上去；整块贴回屏幕（双线性放大，顺带把圆点拼出的波浪边抹平）；
 //   4. 水面：水面粒子按 x 排好，挨着的连成链，过链上各点画平滑曲线：下面一道宽的淡亮带（透进水里的光），上面一道亮线，几点反光；
-//   5. 水滴：往下快落的是雨，画成细雨丝；别的画成亮水珠，带一小截顺着速度的尾巴。
+//   5. 水滴：往下快落的是雨，画成细雨丝；别的画成亮水珠，带一小截顺着速度的尾巴；
+//   6. 水花：雨落到地上、车上就没了（物理里删掉，见 fluid.ts 的 soak），落点画一下：一道散开的短亮线、两颗往上溅的小水珠，SPLASH_T 秒淡掉。
 // 耗时见 tools/fx-shots.js bench。
 let MAN = null;
 try { MAN = require('../../assets/world/world.json'); } catch (e) { MAN = null; }
@@ -41,6 +43,7 @@ const FOAM_D = 0.6;             // 白水只画在水面往下这么深（米）
 const DEEP = 2.2;               // 水面往下这么深（米）变成深水色
 const SCALE = 0.5;              // 离屏画布默认每逻辑像素几个像素
 const CW = 0.3;                 // 水面起伏按多宽一列算（米）
+const SPLASH_T = 0.25;          // 落地的水花画多久（秒）
 
 const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
@@ -512,9 +515,32 @@ function drawDrops(ctx, cam, pos, count, r, C, vel) {
   ctx.fillStyle = C.drop; ctx.fill();
 }
 
+// 落地的水花：一道往两边散开的短亮线，两颗往上溅、落回去的小水珠（每个水花溅的方向、高低不一样），SPLASH_T 秒淡掉
+function drawSplash(ctx, cam, S, n, now, C) {
+  const k = cam.k, rw = Math.max(1, 0.03 * k), dr = Math.max(0.8, 0.032 * k);
+  ctx.save();
+  ctx.strokeStyle = C.rain; ctx.fillStyle = C.drop; ctx.lineWidth = rw;
+  for (let j = 0; j < n; j++) {
+    const age = now - S[3 * j + 2];
+    if (age < 0 || age > SPLASH_T) continue;
+    const x = S[3 * j], y = S[3 * j + 1], X = cam.sx(x), Y = cam.sy(y), w = (0.05 + 0.6 * age) * k;
+    ctx.globalAlpha = 1 - age / SPLASH_T;
+    ctx.beginPath(); ctx.moveTo(X - w, Y); ctx.lineTo(X + w, Y); ctx.stroke();
+    ctx.beginPath();
+    for (let m = -1; m <= 1; m += 2) {
+      const vx = m * (0.4 + 0.6 * hash(x * 7.3 + m, y)), vy = 0.8 + 0.9 * hash(y * 5.1, x + m);
+      const px = X + vx * age * k, py = Y - Math.max(0, vy * age - 5 * age * age) * k;
+      ctx.moveTo(px + dr, py); ctx.arc(px, py, dr, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawWater(ctx, cam, pos, count, radius, opt) {
   opt = opt || {};
   const rect = opt.rect, r = radius, C = colors(opt.theme || 'c1'), prof = opt.prof;
+  if (rect && opt.splashes && opt.part !== 'held') drawSplash(ctx, cam, opt.splash, opt.splashes, opt.now || 0, C);
   if (!count || !rect) return;
   let t0 = prof ? now() : 0;
   let prep = opt.prep;

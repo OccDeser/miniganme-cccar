@@ -1266,7 +1266,7 @@ function createWorldView(G) {
     waterView.drawWater(ctx, { sx, sy, k }, fl.pos, fl.count, fl.radius, {
       rect, theme: th.key, vel: fl.vel, time: t, createCanvas: offscreen, prep, part, solids: session ? solidsOf(session) : null,
       caustics: T ? img('caustics') : null, causticsRes: T ? T.res : 1,
-      clip: c => clipAir(c, tr, v),
+      clip: c => clipAir(c, tr, v), splash: fl.splash, splashes: fl.splashes, now: fl.now,
     });
   }
   // 裁剪到地面线以上：粒子画成的圆比粒子大，不裁会渗进池壁和地里

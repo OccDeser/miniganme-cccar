@@ -1,5 +1,7 @@
 // 水的探针（#21）：不开画面，量粒子水“像不像水”。
 //   npx tsx tools/water-probe.js fill 2-2 [秒]     只灌这一关的池子（车停在起点、马达关），看建池后的水花、静下来的水面、上下密度
+//   npx tsx tools/water-probe.js drive 2-1 [车] [脚本]  开一关，看车前的水堆、池子剩几成水、车在水里的俯仰
+//   npx tsx tools/water-probe.js rain 4-2 [车] [脚本]   开一关，看雨落到地上、车上以后弹起多高，车接了几滴
 // 环境变量：PRESS、DAMP 改粒子压力、阻尼；SEED 种子；TS=1 打印时间序列
 const C = require('../js/core/config.js');
 if (process.env.PRESS) C.PARTICLE_PRESSURE = +process.env.PRESS;
@@ -188,7 +190,55 @@ function drive(id, spec, script, sd) {
   console.log(`${id} ${spec}${script ? ' ' + script : ''} 种子${sd} ${res.win ? '过 ' + res.time.toFixed(1) + 's ★' + res.stars : '没过'} 扶正${o.s.phys.car.resets} 泡水时俯仰 最大${tilt.toFixed(0)}° 平均${tiltN ? (tiltSum / tiltN).toFixed(0) : '-'}° | ${pools} | ${o.info.ms.toFixed(2)}ms/步 粒子≤${o.info.maxParticles}`);
 }
 
+// 雨落地弹不弹：开一关（默认第一个解法），跟踪每一滴雨（喷嘴发出来的粒子），第一次碰到刚体（地面、车和机关的外面；车身凹槽里不算）
+// 以后弹起多高（之后的最高点 - 之前的最低点）。还量车接了几滴雨
+function rain(id, spec, script, sd) {
+  const { run } = require('./sim.js');
+  const { SOL } = require('./verify.js');
+  if (!spec) [spec, script] = SOL[id].sols[0];
+  const drops = [];
+  let wrapped = false;
+  const touched = new Map();
+  const o = run(id, spec, script || '', {
+    seed: sd, each(s) {
+      const ps = s.phys.ps, liq = s.phys.liquid, car = s.phys.car;
+      if (!wrapped) {
+        wrapped = true;
+        const orig = ps.CreateParticle.bind(ps);
+        ps.CreateParticle = def => {
+          const i = orig(def);
+          if (i >= 0 && def.velocity && def.velocity.x === -0.6 && def.velocity.y === -C.RAIN_SPEED) drops.push({ h: ps.GetParticleHandleFromIndex(i), on: null, low: 99, up: 0, caught: false, gone: false });
+          return i;
+        };
+      }
+      const hold = { body: car.body.b, shape: car.body.shape, scale: car.body.scale };
+      const pos = ps.GetPositionBuffer(), bc = ps.GetBodyContacts(), nc = ps.GetBodyContactCount();
+      touched.clear();
+      for (let k = 0; k < nc; k++) if (bc[k].weight > 0) touched.set(bc[k].index, bc[k].body);
+      const carBodies = new Set([car.body.b, car.front.b, car.rear.b, car.ball && car.ball.body.b].filter(Boolean));
+      for (const d of drops) {
+        if (d.gone) continue;
+        const i = d.h.GetIndex();
+        if (i < 0) { d.gone = true; continue; }
+        const p = pos[i];
+        const cav = liq.kindAt(hold, p.x, p.y) === 3;
+        if (cav) d.caught = true;
+        const b = touched.get(i);
+        if (!d.on && b && !cav) d.on = b.GetType() === 0 ? 'ground' : carBodies.has(b) ? 'car' : 'prop';
+        if (d.on) { if (p.y < d.low) d.low = p.y; if (p.y - d.low > d.up) d.up = p.y - d.low; }
+      }
+    },
+  });
+  const L = drops.filter(d => d.on);
+  const q = (a, f) => a.length ? a[Math.min(a.length - 1, Math.floor(a.length * f))].toFixed(2) : '-';
+  const by = k => { const a = L.filter(d => d.on === k).map(d => d.up).sort((x, y) => x - y); return a.length ? `${k} ${a.length}滴 弹起 中位${q(a, 0.5)} 90%${q(a, 0.9)} 最高${q(a, 0.999)} >0.1米${(100 * a.filter(v => v > 0.1).length / a.length).toFixed(0)}% >0.3米${(100 * a.filter(v => v > 0.3).length / a.length).toFixed(0)}%` : ''; };
+  const all = L.map(d => d.up).sort((x, y) => x - y);
+  const res = o.r;
+  console.log(`${id} ${spec}${script ? ' ' + script : ''} 种子${sd} ${res.win ? '过 ' + res.time.toFixed(1) + 's ★' + res.stars : '没过'} 接雨${res.rain}滴 | 发雨${drops.length} 落地${L.length}（≤0.1米 ${all.length ? (100 * all.filter(v => v <= 0.1).length / all.length).toFixed(0) : '-'}%）| ${['ground', 'car', 'prop'].map(by).filter(Boolean).join(' | ')} | ${o.info.ms.toFixed(2)}ms/步`);
+}
+
 const [mode, id, a1, a2] = process.argv.slice(2);
 if (mode === 'fill') for (const one of id.split(',')) fill(one, +(a1 || 4));
 if (mode === 'drive') for (const one of id.split(',')) for (const sd of (process.env.SEEDS || '1').split(',')) drive(one, a1, a2, +sd);
-module.exports = { poolStats, profile };
+module.exports = { poolStats, profile, snap };
+if (mode === 'rain') for (const one of id.split(',')) for (const sd of (process.env.SEEDS || '1').split(',')) rain(one, a1, a2, +sd);

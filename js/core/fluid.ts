@@ -3,11 +3,12 @@
 //   水池   车接近（离左岸 POOL_AHEAD 米）时按池子的截面灌满粒子，开过右岸 POOL_PAST 米以后删掉，控制粒子总数；
 //   雨     喷淋龙门架的喷嘴（雨区最高的地面上方 RAIN_NOZZLE 米）往下发射粒子，带寿命，没接住的到时间就消失；
 //   分类   每隔几步看一遍：在车身凹槽里的粒子（接住的雨、灌进来的池水）一直留着，并且计数（车上有多少水，只是读数）；
-//          在活着的池子里的粒子一直留着；其他的（溅出去的、洒在地上的）给一个寿命，到时间消失。
+//          在活着的池子里的粒子一直留着；其他的（溅出去的、洒在地上的）给一个寿命，到时间消失；
+//   落地   雨、溅出池子的散水碰到地面（雨还有车和机关的外面）就删掉（渗掉、碎掉），画面上记一个水花（见 soak）。
 // 粒子硬上限 PARTICLE_CAP：到了上限就不再发雨。
 import { b2BodyType, b2PolygonShape, b2Transform, b2Vec2 } from '@box2d/core';
 import type { b2Body, b2World } from '@box2d/core';
-import { b2ParticleGroupDef, b2ParticleSystemDef } from '@box2d/particles/dist/particles/src';
+import { b2ParticleFlag, b2ParticleGroupDef, b2ParticleSystemDef } from '@box2d/particles/dist/particles/src';
 import type { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
 import C = require('./config');
 import { WATER } from './water';
@@ -15,6 +16,9 @@ export { WATER };
 import type { Pool, Shape, Terrain, View } from './types';
 
 const CLASSIFY_EVERY = 6;   // 每几步分类一次（改寿命会让引擎重排寿命表，别每步都改）
+// 粒子的 userData：雨（喷嘴发出来、还没落进车里、池子里、容器里的）、散水（离开了池子、车、容器的水）。别的（池水、车里的水、喷射装置和水炮的水）不标
+const RAIN = 1, STRAY = 2;
+const SPLASH_N = 64;        // 画面上同时记着的水花（落地删掉的雨）最多几个
 
 /** 车身：分类时要用它的凹槽区（局部网格里的凹槽格）数“车里的水”，封闭区里的粒子是漏进去的 */
 export interface Holder { body: b2Body; shape: Shape; scale: number }
@@ -54,14 +58,15 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     const d = 2 * r, G = C.POOL_FILL_G, gap = C.POOL_FILL_GAP;
     const seg = terrain.points.filter((p, i, a) => i + 1 < a.length && a[i + 1][0] >= pool.x0 - 1 && p[0] <= pool.x1 + 1);
     seg.push(terrain.points[terrain.points.indexOf(seg[seg.length - 1]) + 1]);
+    // 最深处：按地面高度量（地形的折线在竖壁处可能有往下伸很远的点，不能拿点的最低值）
     let ylo = Infinity;
-    for (const [, y] of seg) ylo = Math.min(ylo, y);
+    for (let x = pool.x0; x <= pool.x1; x += 0.1) ylo = Math.min(ylo, terrain.groundY(x));
+    const close = (x: number, y: number, ax: number, ay: number, bx: number, by: number) => {
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+      return Math.hypot(x - ax - dx * t, y - ay - dy * t) < gap;
+    };
     const near = (x: number, y: number) => {
-      for (let i = 0; i + 1 < seg.length; i++) {
-        const [ax, ay] = seg[i], [bx, by] = seg[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
-        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
-        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < gap) return true;
-      }
+      for (let i = 0; i + 1 < seg.length; i++) if (close(x, y, seg[i][0], seg[i][1], seg[i + 1][0], seg[i + 1][1])) return true;
       return false;
     };
     const P: b2Vec2[] = [];
@@ -117,7 +122,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     return { z, nozzle: top + C.RAIN_NOZZLE };
   });
   let rainAcc = 0;
-  const pd = { flags: WATER, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0 };
+  const pd = { flags: WATER, position: new b2Vec2(), velocity: new b2Vec2(), lifetime: 0, userData: undefined as number | undefined };
 
   // 一直下雨的地方（机关的容器上方，比如吊桥的水桶）：不管镜头在哪都下，不然桶里的水多少要看镜头跟得多紧
   const always: [number, number][] = [];
@@ -130,6 +135,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
       pd.position.Set(x0 + rand() * (x1 - x0), g.nozzle - rand() * 0.3);
       pd.velocity.Set(-0.6, -C.RAIN_SPEED);
       pd.lifetime = C.RAIN_LIFE;
+      pd.userData = RAIN;
       ps.CreateParticle(pd);
     }
   }
@@ -150,22 +156,52 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   // ---- 分类：车里的水一直留着、池子里的一直留着、别的给寿命 ----
   // 机关的容器（水箱、吊桥的水桶）：倒进去的水一直留着，不然 STRAY_LIFE 秒后就没了。fn(x, y) 为真就留
   const keepers: ((x: number, y: number) => boolean)[] = [];
+  // 这一点的水留着吗（活着的池子里、机关的容器里；车身凹槽另外看）
+  function kept(x: number, y: number) {
+    for (const o of pools) if (o.live && x > o.pool.x0 - 0.3 && x < o.pool.x1 + 0.3 && y < o.pool.level + 0.5) return true;
+    for (const fn of keepers) if (fn(x, y)) return true;
+    return false;
+  }
   let steps = 0, held = 0, leaked = 0;
   function classify(holder: Holder | null) {
-    const pos = ps.GetPositionBuffer(), exp = ps.GetExpirationTimeBuffer(), n = ps.GetParticleCount();
+    const pos = ps.GetPositionBuffer(), exp = ps.GetExpirationTimeBuffer(), n = ps.GetParticleCount(), ud = ps.GetUserDataBuffer<number | undefined>();
     held = 0; leaked = 0;
     for (let i = 0; i < n; i++) {
       const p = pos[i];
       if (p.y < -60) { ps.DestroyParticle(i); continue; }
       const k = holder ? kindAt(holder, p.x, p.y) : 0;
-      let keep = k === 3;
       if (k === 3) held++;
       else if (k === 2) leaked++;
-      if (!keep) for (const o of pools) if (o.live && p.x > o.pool.x0 - 0.3 && p.x < o.pool.x1 + 0.3 && p.y < o.pool.level + 0.5) { keep = true; break; }
-      if (!keep) for (const fn of keepers) if (fn(p.x, p.y)) { keep = true; break; }
+      const keep = k === 3 || kept(p.x, p.y);
       const finite = exp[i] > 0;
-      if (keep && finite) ps.SetParticleLifetime(i, 0);
-      else if (!keep && !finite) ps.SetParticleLifetime(i, C.STRAY_LIFE);
+      if (keep) { if (finite) ps.SetParticleLifetime(i, 0); ud[i] = undefined; }      // 接住了：不再是雨、散水
+      else if (!finite) { ps.SetParticleLifetime(i, C.STRAY_LIFE); ud[i] = STRAY; }   // 离开池子、车、容器的水
+    }
+  }
+
+  // ---- 落地：雨和散水碰到地面就删掉 ----
+  // 引擎里粒子和刚体之间的压力接触像一根弹簧：粒子靠近刚体时有阻尼，弹回去时没有。成片的水互相压着、拖着，看不出来；
+  // 一颗一颗的雨落到地上就被弹起来（4-2：87% 的雨弹起 0.3 米以上，中位 0.68 米；阻尼加到 1 也还有 64%），像一地乱跳的珠子。
+  // 真的雨落地就碎了、渗进地里、顺着地面流走。所以每步之后看引擎的粒子-刚体接触：
+  //   雨碰到任何刚体（地面、车和机关的外面）、散水碰到地面，并且不在车身凹槽、池子、容器里，就删掉（只是删粒子，不加力），
+  //   删的地方记一个水花给画面（不进物理）。接雨不受影响：凹槽里的雨照旧留着
+  const splash = new Float32Array(SPLASH_N * 3);   // [x, y, 时刻] 环形
+  let nsplash = 0;
+  function soak(holder: Holder | null) {
+    const nc = ps.GetBodyContactCount();
+    if (!nc) return;
+    const bc = ps.GetBodyContacts(), ud = ps.GetUserDataBuffer<number | undefined>(), flags = ps.GetFlagsBuffer(), pos = ps.GetPositionBuffer();
+    const t = steps * C.PHYSICS_DT, D = 2 * r;
+    for (let k = 0; k < nc; k++) {
+      const c = bc[k], i = c.index, tag = ud[i];
+      if (!tag || flags[i] & b2ParticleFlag.b2_zombieParticle) continue;
+      if (tag === STRAY && c.body.GetType() !== b2BodyType.b2_staticBody) continue;
+      const p = pos[i];
+      if ((holder && kindAt(holder, p.x, p.y) === 3) || kept(p.x, p.y)) continue;
+      ps.DestroyParticle(i);
+      // 水花画在碰到的那一点（粒子中心顺着接触法线走到刚体表面）
+      const d = (1 - c.weight) * D, j = (nsplash++ % SPLASH_N) * 3;
+      splash[j] = p.x + c.normal.x * d; splash[j + 1] = p.y + c.normal.y * d; splash[j + 2] = t;
     }
   }
 
@@ -181,6 +217,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   }
   // 每步在 world.Step 之后
   function after(holder: Holder | null) {
+    soak(holder);
     if (++steps % CLASSIFY_EVERY === 0) classify(holder);
   }
 
@@ -213,9 +250,10 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     for (let k = 0; k < got.length; k += 3) b.GetWorldPoint({ x: got[k + 1], y: got[k + 2] }, pos[got[k]]);
   }
 
-  // 往车身凹槽里倒水（工具、标定用）：凹槽格里按粒子间距铺，从低往高铺到 frac 成
+  // 往车身凹槽里倒水（工具、标定用）：凹槽格里按六角格铺（间距是粒子刚好不互相挤的 5/6 直径，和灌池子一样；
+  // 按 0.75 直径的方格铺的话，方格一放开就塌成六角格、挤得 weight 超过 1，水从槽里炸出来，把车顶飞），从低往高铺到 frac 成
   function pour(h: Holder, frac: number) {
-    const sh = h.shape, g = sh.grid, stride = 0.75 * 2 * r, b = h.body;
+    const sh = h.shape, g = sh.grid, a = 2 * r * 5 / 6 / h.scale, b = h.body;
     const cells: number[] = [];
     for (let k = 0; k < g.nx * g.ny; k++) if (g.kind[k] === 3) cells.push(k);
     if (!cells.length) return 0;
@@ -224,27 +262,33 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     const ymax = y0 - sh.cell / 2 + (y1 - y0 + sh.cell) * frac;
     let made = 0;
     const w = new b2Vec2();
-    for (let y = g.y0 + stride / 2; y < ymax; y += stride) {
-      for (let x = g.x0 + stride / 2; x < g.x0 + g.nx * sh.cell; x += stride) {
+    for (let y = g.y0 + a / 2, row = 0; y < ymax; y += a * Math.sqrt(3) / 2, row++) {
+      for (let x = g.x0 + (row % 2 ? a : a / 2); x < g.x0 + g.nx * sh.cell; x += a) {
         const i = Math.floor((x - g.x0) / sh.cell), j = Math.floor((y - g.y0) / sh.cell);
         if (g.kind[j * g.nx + i] !== 3) continue;
         b.GetWorldPoint({ x: x * h.scale, y: y * h.scale }, w);
         pd.position.Copy(w);
         b.GetLinearVelocityFromWorldPoint(w, pd.velocity);
         pd.lifetime = 0;
+        pd.userData = undefined;
         if (ps.CreateParticle(pd) >= 0) made++;
       }
     }
     return made;
   }
 
-  // 画面用：{ pos: [x0, y0, ...], count, radius, vel }（数组每帧复用）
+  // 画面用：{ pos: [x0, y0, ...], count, radius, vel, splash, splashes, now }（数组每帧复用）。这一步刚删掉的粒子（引擎下一步才真删）不给。
+  // splash：落地的水花 [x, y, 时刻]×splashes（环形，最多 SPLASH_N 个，时刻和 now 同一个钟，秒）
   let fpos = new Float32Array(0), fvel = new Float32Array(0);
   function feed() {
-    const n = ps.GetParticleCount(), pos = ps.GetPositionBuffer(), vel = ps.GetVelocityBuffer();
+    const n = ps.GetParticleCount(), pos = ps.GetPositionBuffer(), vel = ps.GetVelocityBuffer(), flags = ps.GetFlagsBuffer();
     if (fpos.length < n * 2) { fpos = new Float32Array(n * 2 + 256); fvel = new Float32Array(n * 2 + 256); }
-    for (let i = 0; i < n; i++) { fpos[2 * i] = pos[i].x; fpos[2 * i + 1] = pos[i].y; fvel[2 * i] = vel[i].x; fvel[2 * i + 1] = vel[i].y; }
-    return { pos: fpos, count: n, radius: r, vel: fvel };
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      if (flags[i] & b2ParticleFlag.b2_zombieParticle) continue;
+      fpos[2 * m] = pos[i].x; fpos[2 * m + 1] = pos[i].y; fvel[2 * m] = vel[i].x; fvel[2 * m + 1] = vel[i].y; m++;
+    }
+    return { pos: fpos, count: m, radius: r, vel: fvel, splash, splashes: Math.min(nsplash, SPLASH_N), now: steps * C.PHYSICS_DT };
   }
 
   // 某个池子现在活着吗（建了水）
