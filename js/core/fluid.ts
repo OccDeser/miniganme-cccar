@@ -51,9 +51,9 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
 
   // 灌满一个池子。粒子按六角格一行一行地摆，从设计水面往下，每行的间距按深度一点点变密：深处的粒子本来就要被上面的水压得紧一点
   // （LiquidFun 的压力 = 粒子的 weight 超过 1 的部分，六角格间距 a 时 weight = 6(1 - a/直径)，按 POOL_FILL_G 每米多 weight 摆）。
-  // 这样灌好的水一开始就差不多是压好、静止的样子，不会像原来那样（方格、各处一样密）一放开就塌下去、往岸坡上冲几米高。
-  // 范围是真正的地面（池壳底的边）以上、离地面 POOL_FILL_GAP 以外：粒子贴着地面建的话，地面的压力会把它们一下弹开。
-  // 格栅横条不管：横条对水是透明的（physics.ts 的接触过滤），水在格栅上下自由流
+  // 这样灌好的水一开始就差不多是压好、静止的样子，不会像原来那样（方格、各处一样密）一放开就塌下去、往岸坡上冲。
+  // 范围是真正的地面（池壳底的边）以上，离地面和格栅横条 POOL_FILL_GAP 以外：引擎算粒子离一条边多远时不分上下，
+  // 贴着横条（上面、下面都算）建的粒子会被一下弹开——原来灌水时岸坡上喷 2～3 米高，就是这个
   function fill(pool: Pool) {
     const d = 2 * r, G = C.POOL_FILL_G, gap = C.POOL_FILL_GAP;
     const seg = terrain.points.filter((p, i, a) => i + 1 < a.length && a[i + 1][0] >= pool.x0 - 1 && p[0] <= pool.x1 + 1);
@@ -67,6 +67,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     };
     const near = (x: number, y: number) => {
       for (let i = 0; i + 1 < seg.length; i++) if (close(x, y, seg[i][0], seg[i][1], seg[i + 1][0], seg[i + 1][1])) return true;
+      for (const [ax, ay, bx, by] of pool.grate) if (close(x, y, ax, ay, bx, by)) return true;
       return false;
     };
     const P: b2Vec2[] = [];
@@ -183,11 +184,13 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   // 引擎里粒子和刚体之间的压力接触像一根弹簧：粒子靠近刚体时有阻尼，弹回去时没有。成片的水互相压着、拖着，看不出来；
   // 一颗一颗的雨落到地上就被弹起来（4-2：87% 的雨弹起 0.3 米以上，中位 0.68 米；阻尼加到 1 也还有 64%），像一地乱跳的珠子。
   // 真的雨落地就碎了、渗进地里、顺着地面流走。所以每步之后看引擎的粒子-刚体接触：
-  //   雨碰到任何刚体（地面、车和机关的外面）、散水碰到地面，并且不在车身凹槽、池子、容器里，就删掉（只是删粒子，不加力），
-  //   删的地方记一个水花给画面（不进物理）。接雨不受影响：凹槽里的雨照旧留着
+  //   雨碰到地面和机关、散水碰到地面，并且不在池子、容器里，就删掉（只是删粒子，不加力），删的地方记一个水花给画面（不进物理）。
+  //   碰到车的雨不删：打在车身边沿上弹进凹槽的雨也是接到的雨，删了的话 4-2 接的雨少两成（30～42 滴变成 18～33 滴），
+  //   关卡接雨的星是按原来的接法定的。车的零件由 isCar 判断（physics.ts 给）
   const splash = new Float32Array(SPLASH_N * 3);   // [x, y, 时刻] 环形
   let nsplash = 0;
-  function soak(holder: Holder | null) {
+  let isCar: (b: b2Body) => boolean = () => false;
+  function soak() {
     const nc = ps.GetBodyContactCount();
     if (!nc) return;
     const bc = ps.GetBodyContacts(), ud = ps.GetUserDataBuffer<number | undefined>(), flags = ps.GetFlagsBuffer(), pos = ps.GetPositionBuffer();
@@ -195,9 +198,9 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     for (let k = 0; k < nc; k++) {
       const c = bc[k], i = c.index, tag = ud[i];
       if (!tag || flags[i] & b2ParticleFlag.b2_zombieParticle) continue;
-      if (tag === STRAY && c.body.GetType() !== b2BodyType.b2_staticBody) continue;
+      if (tag === STRAY ? c.body.GetType() !== b2BodyType.b2_staticBody : isCar(c.body)) continue;
       const p = pos[i];
-      if ((holder && kindAt(holder, p.x, p.y) === 3) || kept(p.x, p.y)) continue;
+      if (kept(p.x, p.y)) continue;
       ps.DestroyParticle(i);
       // 水花画在碰到的那一点（粒子中心顺着接触法线走到刚体表面）
       const d = (1 - c.weight) * D, j = (nsplash++ % SPLASH_N) * 3;
@@ -217,7 +220,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   }
   // 每步在 world.Step 之后
   function after(holder: Holder | null) {
-    soak(holder);
+    soak();
     if (++steps % CLASSIFY_EVERY === 0) classify(holder);
   }
 
@@ -303,6 +306,7 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
     count: () => ps.GetParticleCount(),
     keep: (fn: (x: number, y: number) => boolean) => { keepers.push(fn); },
     alwaysRain: (x0: number, x1: number) => { always.push([x0, x1]); },
+    carTest: (fn: (b: b2Body) => boolean) => { isCar = fn; },   // 哪些刚体是车的零件（落地删雨时不算）
   };
 }
 

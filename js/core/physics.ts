@@ -110,14 +110,12 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   // 粒子水跟形状碰不碰：只有球的外壳（实心圆）不碰水。车里接的水在实心圆里面，引擎会使劲把它往外推，
   // 水在球心下面，被推向地面，反作用力就把球顶上天。外壳只管在地上、机关上滚；挡水和浮力靠里面那圈内壁（空心的环）。
   // 粒子防穿透用的射线从圆里面出发不算碰到圆，所以车里的水留在车里，只被内壁拦住。
-  // 水池的格栅横条也不跟水有压力接触（grateFix）：横条是一条边，粒子在它上下一个直径以内都会被推开，
-  // 格栅一根接一根，等于在水里铺了一层推水的板：灌水时贴着横条建的粒子被弹起来（岸坡上喷 2～3 米高），横条之间的缝（0.45 米）
-  // 也被推开的空隙堵死，水流不到格栅下面的水道里，车一过就把格栅上面的水整个推出池子（2-1 剩 2%）。
-  // 引擎的粒子防穿透（SolveCollision）不看过滤器：横条照样挡住往下穿的粒子，只是不再隔着一层空隙推水
+  // 格栅横条照常跟水有压力接触（#21 试过让横条对水透明：灌水不喷了，可是格栅上面的水贴着横条、车轮垫在一层粒子上，
+  // 粒子和刚体之间没有摩擦，沉底的车抓不住地；再加上水灌满到设计水位，2-3 那样的深 V 池子 88 辆预设车只过得去 1 辆。
+  // 灌水喷起来的毛病在 fluid.ts 里治：粒子不贴着横条建。见 docs/physics.md 第 19 条）
   let ballSkin: b2Fixture | null = null;
-  const grateFix = new Set<b2Fixture>();
   class WaterFilter extends b2ContactFilter {
-    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin && !grateFix.has(f); }
+    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin; }
     ShouldCollideParticleParticle() { return true; }
   }
   world.SetContactFilter(new WaterFilter());
@@ -150,7 +148,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     const len = Math.hypot(x1 - x0, y1 - y0), tx = (x1 - x0) / len, ty = (y1 - y0) / len;   // 横条方向（往右），朝上的法线是 (-ty, tx)
     const c = Math.cos(C.GRATE_CORNER * Math.PI / 180), s = Math.sin(C.GRATE_CORNER * Math.PI / 180);
     const shape = new b2EdgeShape().SetOneSided({ x: x1 + tx * c + ty * s, y: y1 + ty * c - tx * s }, { x: x1, y: y1 }, { x: x0, y: y0 }, { x: x0 - tx * c + ty * s, y: y0 - ty * c - tx * s });
-    grateFix.add(ground.CreateFixture({ shape, friction: C.GROUND_FRICTION }));
+    ground.CreateFixture({ shape, friction: C.GROUND_FRICTION });
   }
 
   const fluid = createFluid(world, terrain, rand);
@@ -221,12 +219,15 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   }
 
   // 轮子压在车以外的刚体（地面、机关、球壳）上的力（牛）：上一步各接触点法向冲量之和 / dt
+  // 车的零件（车身、轮子、装置的脚）。落地删雨时球也算车上的（fluid.ts 的 soak）
+  const isCarPart = (o: b2Body) => o === car.body.b || o === car.front.b || o === car.rear.b || !!(o.GetUserData() as { car?: boolean }).car;
+  fluid.carTest(o => isCarPart(o) || (car.ball != null && o === car.ball.body.b));
   function wheelLoad(b: b2Body, dt: number) {
     let imp = 0;
     for (let e = b.GetContactList(); e; e = e.next) {
       if (!e.contact.IsTouching()) continue;
       const o = e.other;
-      if (o === car.body.b || o === car.front.b || o === car.rear.b || (o.GetUserData() as { car?: boolean }).car) continue;
+      if (isCarPart(o)) continue;
       const m = e.contact.GetManifold();
       for (let k = 0; k < m.pointCount; k++) imp += m.points[k].normalImpulse;
     }

@@ -159,7 +159,7 @@ function drive(id, spec, script, sd) {
   const { SOL } = require('./verify.js');
   if (!spec) [spec, script] = SOL[id].sols[0];
   const st = new Map();
-  let tilt = 0, tiltSum = 0, tiltN = 0;
+  let tilt = 0, tiltSum = 0, tiltN = 0, mid = 0, midSum = 0, midN = 0;
   const o = run(id, spec, script || '', {
     seed: sd, each(s) {
       const ps = s.phys.ps, x = s.phys.x(), b = s.phys.car.body.b;
@@ -179,6 +179,9 @@ function drive(id, spec, script, sd) {
           for (let i = 0; i < n; i++) { const p = pos[i]; if (p.x > x - 1 && p.x < x + 4 && p.y - pool.level > r.mound) r.mound = p.y - pool.level; }
           const a = Math.abs(b.GetAngle() * 57.3);
           if (s.phys.car.submerged) { tilt = Math.max(tilt, a); tiltSum += a; tiltN++; }
+          // 稳定划水：池子中间一半（不算下水、上岸）
+          const q = (pool.x1 - pool.x0) / 4;
+          if (s.phys.car.submerged && x > pool.x0 + q && x < pool.x1 - q) { mid = Math.max(mid, a); midSum += a; midN++; }
         }
         if (r.enter == null && x > pool.x0 - 2) { r.enter = k.cnt; r.venter = k.vis; }
         if (r.enter != null && r.leave == null && x > pool.x1 + 3) { r.leave = k.cnt; r.vleave = k.vis; }
@@ -187,7 +190,7 @@ function drive(id, spec, script, sd) {
   });
   const res = o.r;
   const pools = [...st.values()].map(r => `水花${r.burst.toFixed(2)} 水堆${r.mound.toFixed(2)} 剩${r.leave ?? '?'}/${r.enter} 格栅上剩${r.vleave ?? '?'}/${r.venter}${r.vleave != null ? '(' + (100 * r.vleave / r.venter).toFixed(0) + '%)' : ''}`).join(' | ');
-  console.log(`${id} ${spec}${script ? ' ' + script : ''} 种子${sd} ${res.win ? '过 ' + res.time.toFixed(1) + 's ★' + res.stars : '没过'} 扶正${o.s.phys.car.resets} 泡水时俯仰 最大${tilt.toFixed(0)}° 平均${tiltN ? (tiltSum / tiltN).toFixed(0) : '-'}° | ${pools} | ${o.info.ms.toFixed(2)}ms/步 粒子≤${o.info.maxParticles}`);
+  console.log(`${id} ${spec}${script ? ' ' + script : ''} 种子${sd} ${res.win ? '过 ' + res.time.toFixed(1) + 's ★' + res.stars : '没过'} 扶正${o.s.phys.car.resets} 泡水时俯仰 最大${tilt.toFixed(0)}° 平均${tiltN ? (tiltSum / tiltN).toFixed(0) : '-'}° 池中段 最大${mid.toFixed(0)}° 平均${midN ? (midSum / midN).toFixed(0) : '-'}° | ${pools} | ${o.info.ms.toFixed(2)}ms/步 粒子≤${o.info.maxParticles}`);
 }
 
 // 雨落地弹不弹：开一关（默认第一个解法），跟踪每一滴雨（喷嘴发出来的粒子），第一次碰到刚体（地面、车和机关的外面；车身凹槽里不算）

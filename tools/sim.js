@@ -7,6 +7,8 @@
 // 道具脚本：逗号分开，每条「x:动作」，车身开到 x 米时做；动作是 ball、swap:部位:预设名，或装置名（fly dash jump float steady grow）。
 // x 前面写 t 就是按时间（如 t12:jump：第 12 秒）。
 // 粒子系统内部排序用 Math.random 挑基准，每局前换成固定种子，同样的输入结果才一样（docs/physics.md 第 8 条）。
+// 调参时不改 config.ts 也能试：CFG='{"INK_SG":2}' 合并到 config 上（verify 的子进程也读这个环境变量）
+if (process.env.CFG) Object.assign(require('../js/core/config.js'), JSON.parse(process.env.CFG));
 const { createSession, LEVELS } = require('../js/core/session.js');
 const { mulberry32 } = require('../js/core/rng.js');
 

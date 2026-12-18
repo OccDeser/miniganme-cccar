@@ -168,14 +168,14 @@ const CHAPTERS: Chapter[] = [
         name: '拦网',
         tip: '浮在水面上的车会被拦网挡住，得沉到水底从网下面钻过去——网下面只剩一米多高',
         start: car('paddle/hull'), items: {},
-        targetTime: 18, star3: '墨 ≤ 12 米', star3Rule: { ink: 12 }, timeLimit: 60,
+        targetTime: 18, star3: '墨 ≤ 15 米', star3Rule: { ink: 15 }, timeLimit: 60,
         segments: [
           { t: 'flat', len: 12 },
           { t: 'water', w: 16, d: 2.5, slope: 3 },
           { t: 'flat', len: 14 },
         ],
       }, x => [
-        { type: 'boom', x: x[1] + 8, skirt: 0.3 },
+        { type: 'boom', x: x[1] + 8, skirt: 0.4 },   // 水灌满到设计水位以后（#21）浮木高了 0.2 多，网深 0.3 时 circle/bar 偶尔从网下漂过去
       ]),
       L({
         name: '浮桥',
@@ -401,7 +401,7 @@ const CHAPTERS: Chapter[] = [
           { t: 'flat', len: 10 },
         ],
       }, x => [
-        { type: 'boom', x: x[1] + 8, skirt: 0.3 },
+        { type: 'boom', x: x[1] + 8, skirt: 0.25 },  // #21 水灌满以后，网深 0.3 时 small/slab 开头多 2 米那局在网下卡了 10 秒
         { type: 'plankbridge', x: x[3], span: 5, limit: 3.5 },
       ]),
     ],
