@@ -109,10 +109,15 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
   world.CreateBody = (def) => { const b = createBody(def); b.m_xf0.Copy(b.GetTransform()); return b; };
   // 粒子水跟形状碰不碰：只有球的外壳（实心圆）不碰水。车里接的水在实心圆里面，引擎会使劲把它往外推，
   // 水在球心下面，被推向地面，反作用力就把球顶上天。外壳只管在地上、机关上滚；挡水和浮力靠里面那圈内壁（空心的环）。
-  // 粒子防穿透用的射线从圆里面出发不算碰到圆，所以车里的水留在车里，只被内壁拦住
+  // 粒子防穿透用的射线从圆里面出发不算碰到圆，所以车里的水留在车里，只被内壁拦住。
+  // 水池的格栅横条也不跟水有压力接触（grateFix）：横条是一条边，粒子在它上下一个直径以内都会被推开，
+  // 格栅一根接一根，等于在水里铺了一层推水的板：灌水时贴着横条建的粒子被弹起来（岸坡上喷 2～3 米高），横条之间的缝（0.45 米）
+  // 也被推开的空隙堵死，水流不到格栅下面的水道里，车一过就把格栅上面的水整个推出池子（2-1 剩 2%）。
+  // 引擎的粒子防穿透（SolveCollision）不看过滤器：横条照样挡住往下穿的粒子，只是不再隔着一层空隙推水
   let ballSkin: b2Fixture | null = null;
+  const grateFix = new Set<b2Fixture>();
   class WaterFilter extends b2ContactFilter {
-    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin; }
+    ShouldCollideFixtureParticle(f: b2Fixture) { return f !== ballSkin && !grateFix.has(f); }
     ShouldCollideParticleParticle() { return true; }
   }
   world.SetContactFilter(new WaterFilter());
@@ -145,7 +150,7 @@ export function createPhysics(terrain: Terrain, start: Setup, opt?: { seed?: num
     const len = Math.hypot(x1 - x0, y1 - y0), tx = (x1 - x0) / len, ty = (y1 - y0) / len;   // 横条方向（往右），朝上的法线是 (-ty, tx)
     const c = Math.cos(C.GRATE_CORNER * Math.PI / 180), s = Math.sin(C.GRATE_CORNER * Math.PI / 180);
     const shape = new b2EdgeShape().SetOneSided({ x: x1 + tx * c + ty * s, y: y1 + ty * c - tx * s }, { x: x1, y: y1 }, { x: x0, y: y0 }, { x: x0 - tx * c + ty * s, y: y0 - ty * c - tx * s });
-    ground.CreateFixture({ shape, friction: C.GROUND_FRICTION });
+    grateFix.add(ground.CreateFixture({ shape, friction: C.GROUND_FRICTION }));
   }
 
   const fluid = createFluid(world, terrain, rand);

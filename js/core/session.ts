@@ -73,6 +73,8 @@ export function createSession(level: number | Level, setup?: Partial<Setup> | nu
       hosts.push(h);
       later.delete(pool);
       const bodies = ([] as b2Body[]).concat(...h.list.map(p => p.bodies)).filter(b => b.GetType() === b2BodyType.b2_dynamicBody);
+      // 机关建在水面上，夹具里面原来的水去掉（它排开的水）：不然这些粒子从静止的夹具里被挤出来，把水炸起几米高
+      for (const b of bodies) phys.liquid.clearInBody(b);
       for (const b of bodies) b.SetType(b2BodyType.b2_staticBody);
       held.push({ x: mid, bodies });
     }

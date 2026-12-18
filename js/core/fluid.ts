@@ -12,7 +12,7 @@ import type { b2ParticleSystem } from '@box2d/particles/dist/particles/src';
 import C = require('./config');
 import { WATER } from './water';
 export { WATER };
-import type { Pool, Pt, Shape, Terrain, View } from './types';
+import type { Pool, Shape, Terrain, View } from './types';
 
 const CLASSIFY_EVERY = 6;   // 每几步分类一次（改寿命会让引擎重排寿命表，别每步都改）
 
@@ -36,31 +36,6 @@ export function particleDef(): b2ParticleSystemDef {
 export const particleMass = () => (C.INK_DENSITY / C.INK_SG) * particleArea();
 export const particleArea = () => (0.75 * 2 * C.PARTICLE_RADIUS) ** 2;
 
-// 凸多边形往里缩 d（每条边平移 d，相邻两条平移后的边求交点）。pts 逆时针
-function inset(pts: Pt[], d: number[]): Pt[] {
-  const n = pts.length, lines: [number, number, number, number][] = [];
-  for (let i = 0; i < n; i++) {
-    const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
-    const nx = -dy / l, ny = dx / l;   // 逆时针时左法线朝里
-    lines.push([a[0] + nx * d[i], a[1] + ny * d[i], dx, dy]);
-  }
-  const out: Pt[] = [];
-  for (let i = 0; i < n; i++) {
-    const p = lines[(i + n - 1) % n], q = lines[i];
-    const den = p[2] * q[3] - p[3] * q[2];
-    if (Math.abs(den) < 1e-9) { out.push([q[0], q[1]]); continue; }
-    const t = ((q[0] - p[0]) * q[3] - (q[1] - p[1]) * q[2]) / den;
-    out.push([p[0] + p[2] * t, p[1] + p[3] * t]);
-  }
-  return out;
-}
-
-// 水池格栅的一根横条：[x0, y0, x1, y1] 是条的上表面，往下有 GRATE_TH 厚
-export function barShape(bar: [number, number, number, number]): b2PolygonShape {
-  const [x0, y0, x1, y1] = bar, dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, h = C.GRATE_TH / 2;
-  return new b2PolygonShape().SetAsBox(l / 2, h, { x: (x0 + x1) / 2 + dy / l * h, y: (y0 + y1) / 2 - dx / l * h }, Math.atan2(dy, dx));
-}
-
 export function createFluid(world: b2World, terrain: Terrain, rand: () => number) {
   const ps: b2ParticleSystem = world.CreateParticleSystem(particleDef());
   ps.SetDestructionByAge(true);
@@ -70,23 +45,38 @@ export function createFluid(world: b2World, terrain: Terrain, rand: () => number
   // ---- 水池 ----
   const pools = terrain.pools.map(pool => ({ pool, live: false, age: 0 }));   // age：灌上水以后过了几秒
 
-  // 灌满一个池子：池壳多边形（含格栅下的水道）三面往里缩一点（贴着壁建粒子，开头的压力会把水面炸起来），
-  // 水面那条边不缩；格栅横条里面的粒子删掉
-  const ident = new b2Transform(); ident.SetIdentity();
+  // 灌满一个池子。粒子按六角格一行一行地摆，从设计水面往下，每行的间距按深度一点点变密：深处的粒子本来就要被上面的水压得紧一点
+  // （LiquidFun 的压力 = 粒子的 weight 超过 1 的部分，六角格间距 a 时 weight = 6(1 - a/直径)，按 POOL_FILL_G 每米多 weight 摆）。
+  // 这样灌好的水一开始就差不多是压好、静止的样子，不会像原来那样（方格、各处一样密）一放开就塌下去、往岸坡上冲几米高。
+  // 范围是真正的地面（池壳底的边）以上、离地面 POOL_FILL_GAP 以外：粒子贴着地面建的话，地面的压力会把它们一下弹开。
+  // 格栅横条不管：横条对水是透明的（physics.ts 的接触过滤），水在格栅上下自由流
   function fill(pool: Pool) {
-    const k = C.POOL_INSET * r, n = pool.shell.length;
-    const pts = inset(pool.shell, pool.shell.map((_, i) => i === n - 1 ? 0 : k));
-    const shape = new b2PolygonShape();
-    shape.Set(pts.map(p => new b2Vec2(p[0], p[1])), n);
+    const d = 2 * r, G = C.POOL_FILL_G, gap = C.POOL_FILL_GAP;
+    const seg = terrain.points.filter((p, i, a) => i + 1 < a.length && a[i + 1][0] >= pool.x0 - 1 && p[0] <= pool.x1 + 1);
+    seg.push(terrain.points[terrain.points.indexOf(seg[seg.length - 1]) + 1]);
+    let ylo = Infinity;
+    for (const [, y] of seg) ylo = Math.min(ylo, y);
+    const near = (x: number, y: number) => {
+      for (let i = 0; i + 1 < seg.length; i++) {
+        const [ax, ay] = seg[i], [bx, by] = seg[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < gap) return true;
+      }
+      return false;
+    };
+    const P: b2Vec2[] = [];
+    for (let y = pool.level + C.POOL_FILL_TOP, j = 0; y > ylo; j++) {
+      const a = d * (1 - (1 + G * Math.max(0, pool.level - y)) / 6);
+      for (let x = pool.x0 + (j % 2 ? a / 2 : 0) + 0.01; x < pool.x1; x += a) if (y > terrain.groundY(x) && !near(x, y)) P.push(new b2Vec2(x, y));
+      y -= a * Math.sqrt(3) / 2;
+    }
     const gd = new b2ParticleGroupDef();
-    gd.shape = shape; gd.flags = WATER;
+    gd.flags = WATER; gd.positionData = P; gd.particleCount = P.length;
     // 组的默认颜色是灰色：一给颜色，粒子系统就中途开颜色缓冲，之前建的粒子没有颜色项，压缩死粒子时会崩。不用颜色
     gd.color.SetRGBA(0, 0, 0, 0);
     ps.CreateParticleGroup(gd);
-    for (const bar of pool.grate) ps.DestroyParticlesInShape(barShape(bar), ident);
-    // 池子里的静态外形（机关加在地面上的码头、水底栅栏……）里面不能有水：灌水时按池壳的范围找出来，删掉里面的粒子
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const [x, y] of pool.shell) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    // 池子里的静态外形（机关加在地面上的码头、水底栅栏……）里面不能有水：灌水时按池子的范围找出来，删掉里面的粒子
+    const x0 = pool.x0 - 0.5, x1 = pool.x1 + 0.5, y0 = ylo - 0.5, y1 = pool.level + 1;
     for (let b = world.GetBodyList(); b; b = b.GetNext()) {
       if (b.GetType() !== b2BodyType.b2_staticBody) continue;
       for (let f = b.GetFixtureList(); f; f = f.GetNext()) {
